@@ -61,6 +61,7 @@ async function fallbackRoutes() {
   check('双栈：test 字段填充', els['test'].textContent === V6, 'got: ' + els['test'].textContent);
   check('双栈：徽章判定 IPv6 访问优先', els['verdict'].textContent === 'IPv6 访问优先' && els['verdict'].className === 'badge ipv6');
   check('双栈：IPv6 卡片由 test 派生', els['v6'].textContent === V6 && els['v6-status'].textContent === 'OK');
+  check('双栈：汇总播报查询结果', !!els['announcer'] && els['announcer'].textContent === '查询完成。IPv4：' + V4 + '；IPv6：' + V6 + '；判定：IPv6 访问优先。', 'got: ' + (els['announcer'] && els['announcer'].textContent));
   check('双栈：未触发同源回退提示', !els['hint'] || els['hint'].style.display !== 'block');
   check('不请求 6. 子域', !calls.some((u) => u.indexOf('://6.') !== -1), 'calls: ' + calls.join(', '));
 }

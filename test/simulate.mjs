@@ -95,11 +95,18 @@ await section('index.js · Host 分发', async () => {
   check('UI 服务端即时判定（IPv4 连接，非“优先”）', r.body.includes('IPv4 连接') && !r.body.includes('IPv4 访问优先'));
   // id="hint" 存在性是承重断言：dom-sandbox 自动补建元素，ui-dom 无法发现模板缺元素——UI 页结构守卫（webrtc 页五 id 同款见 /webrtc 段）
   check('UI 含提示条元素', r.body.includes('id=\"hint\"'));
+  check('UI 语义结构与结果播报区', r.body.includes('<main>') && r.body.includes('<dl>') && r.body.includes('<footer class=\"foot\">') && r.body.includes('id=\"announcer\" role=\"status\" aria-atomic=\"true\"'));
+  check('UI 接受系统文字缩放', r.body.includes('<meta name=\"text-scale\" content=\"scale\">'));
   check('UI 嵌入脚本值（renderUi 与 uiScriptFor 集成）', r.body.includes(indexMod.uiScriptFor('ip.example.com')));
   // 钉住净化白名单本身：若未来字符集扩入 esc 可转义字符，esc∘sanitize 将不再恒等，此断言当场红
   check('uiScriptFor 净化恶意 base（白名单守卫）', indexMod.uiScriptFor('ip.example.com/&<>"').includes("init('ip.example.com')"));
   check('UI 判定措辞严谨（IPv4 连接/无法判定）', r.body.includes('IPv4 连接') && r.body.includes('无法判定 IPv6 是否存在') && !r.body.includes('IPv4 访问优先'));
   check('主页含 WebRTC 检查入口', r.body.includes('/webrtc'));
+  check('自定义域名预连接 4./test. 子域', r.body.includes('<link rel="preconnect" href="https://4.ip.example.com" crossorigin="anonymous">') && r.body.includes('<link rel="preconnect" href="https://test.ip.example.com" crossorigin="anonymous">') && r.body.split('rel="preconnect"').length - 1 === 2);
+  r = await call(indexMod, 'project.edgeone.site', '/', { eo: eo4 });
+  check('默认域名不注入无效预连接', !r.body.includes('rel="preconnect"') && !r.body.includes('https://4.project.edgeone.site') && !r.body.includes('https://test.project.edgeone.site'));
+  r = await call(indexMod, 'project.edgeone.site.', '/', { eo: eo4 });
+  check('默认域名根点形式不注入预连接', !r.body.includes('rel="preconnect"'));
 
   // 无 eo 时回退 X-Forwarded-For
   r = await call(indexMod, '4.ip.example.com', '/', { headers: { 'x-forwarded-for': '203.0.113.7, 10.0.0.1' } });
@@ -191,6 +198,12 @@ await section('[[default]].js · 路径端点', async () => {
   // 模板结构承重断言：dom-sandbox 自动补建缺失元素，webrtc-dom/bundle-gate 无法发现模板缺 id——
   // 与 UI 页 id="hint" 同款守卫（钉来源：真实 onRequest 输出，非手抄模板）
   check('/webrtc 含五个承重元素 id（pub/loc/ext/run/verdict）', ['pub', 'loc', 'ext', 'run', 'verdict'].every((id) => r.body.includes('id="' + id + '"')));
+  check('/webrtc 语义结构与判定播报', r.body.includes('<main>') && r.body.includes('<dl>') && r.body.includes('id="verdict" role="status" aria-atomic="true"'));
+  check('/webrtc 接受系统文字缩放', r.body.includes('<meta name="text-scale" content="scale">'));
+  const introStart = r.body.indexOf('<p class="sub">');
+  const introEnd = r.body.indexOf('</p>', introStart);
+  const intro = introStart >= 0 && introEnd > introStart ? r.body.slice(introStart, introEnd) : '';
+  check('/webrtc 检测前披露第三方 STUN 与公网 IP 可见性', intro.includes('不会发送至本站') && intro.includes('stun.miwifi.com') && intro.includes('该服务可看到你的公网 IP') && !r.body.includes('不会发送到服务器'));
 
   r = await call(catchAllMod, 'ip.example.com', '/nope', { eo: eo4 });
   check('未知路径 → 404 JSON', r.res.status === 404);

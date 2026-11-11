@@ -119,6 +119,11 @@ function uiScriptScope() {
     } else {
       setStatus('v6-status', '不可用', 'err');
     }
+    // 三个字段更新完成后一次播报；加载过程不逐项打断屏幕阅读器
+    document.getElementById('announcer').textContent =
+      '查询完成。IPv4：' + (results[0] || '未获取到') +
+      '；IPv6：' + (f === 'IPv6' ? testIp : '未获取到') +
+      '；判定：' + (v ? v.text : '无法判定') + '。';
   }
 
   init('__BASE__');
@@ -132,13 +137,21 @@ function sanitizeBase(base) {
   return String(base).replace(/[^a-zA-Z0-9.-]/g, '');
 }
 
+/** 仅对可能有 4./test. 子域的自定义域名预连接；平台默认域名与本地主机必然走同源回退。
+    自定义域名的 DNS 是否已配置无法由请求得知，不作额外猜测。 */
+function canPreconnectSubdomains(base) {
+  const hostname = String(base).toLowerCase().replace(/\.$/, '');
+  if (!hostname || hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]') return false;
+  return hostname !== 'edgeone.site' && !hostname.endsWith('.edgeone.site');
+}
+
 /** 主页脚本的 BASE 实例化（UI 模块 interface 成员）：测试与消费方经此取得与线上一致的可执行脚本，不复刻占位符替换机制。
  * 净化后字符集内 esc 为恒等，故本函数产物与 renderUi 输出中的脚本子串逐字一致。 */
 export function uiScriptFor(base) {
   return UI_SCRIPT.split('__BASE__').join(sanitizeBase(base));
 }
 
-/** 查询网页模板：仅 __VERDICT_CLS__/__VERDICT__/__BASE__ 三处占位符，模块加载时构建一次，请求时只做替换 */
+/** 查询网页模板：仅 __VERDICT_CLS__/__VERDICT__/__PRECONNECT__/__BASE__ 四处占位符，模块加载时构建一次，请求时只做替换 */
 const UI_TEMPLATE = (() => {
   const rows = [];
   rows.push('<!doctype html>');
@@ -146,46 +159,55 @@ const UI_TEMPLATE = (() => {
   rows.push('<head>');
   rows.push('<meta charset="utf-8">');
   rows.push('<meta name="viewport" content="width=device-width, initial-scale=1">');
+  rows.push('<meta name="text-scale" content="scale">');
+  rows.push('__PRECONNECT__');
   rows.push('<title>IP 查询 - EdgeOne Makers</title>');
   rows.push('<style>');
   rows.push('*{margin:0;padding:0;box-sizing:border-box}');
   rows.push('body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:#0f1420;color:#e8edf7;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px}');
   rows.push('.wrap{width:100%;max-width:520px}');
-  rows.push('header{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:6px}');
-  rows.push('h1{font-size:20px;font-weight:600}');
-  rows.push('.sub{color:#8fa0bd;font-size:13px;margin-bottom:26px}');
+  rows.push('header{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 12px;margin-bottom:6px}');
+  rows.push('h1{font-size:1.25rem;font-weight:600}');
+  rows.push('.sub{color:#8fa0bd;font-size:.8125rem;margin-bottom:26px}');
   rows.push('.field{margin-bottom:22px}');
   rows.push('.field:last-of-type{margin-bottom:30px}');
-  rows.push('.lbl{display:flex;justify-content:space-between;align-items:baseline;font-size:13px;color:#8fa0bd;margin-bottom:6px}');
-  rows.push('.ip{font-family:"SFMono-Regular",Consolas,"Liberation Mono",monospace;font-size:22px;word-break:break-all;line-height:1.45}');
-  rows.push('.status{font-size:12px;color:#5b6b8c}');
+  rows.push('.lbl{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:2px 8px;font-size:.8125rem;color:#8fa0bd;margin-bottom:6px}');
+  rows.push('.ip{font-family:"SFMono-Regular",Consolas,"Liberation Mono",monospace;font-size:1.375rem;word-break:break-all;line-height:1.45}');
+  rows.push('.status{font-size:.75rem;color:#8fa0bd}');
   rows.push('.ok{color:#4ade80}.err{color:#f87171}.warn{color:#fbbf24}');
-  rows.push('.badge{display:inline-block;padding:2px 10px;border-radius:999px;font-size:12.5px;font-weight:600}');
+  rows.push('.badge{display:inline-block;padding:2px 10px;border-radius:999px;font-size:.78125rem;font-weight:600}');
   rows.push('.badge.ipv6{background:rgba(74,222,128,.15);color:#4ade80}');
   rows.push('.badge.ipv4{background:rgba(96,165,250,.15);color:#60a5fa}');
   rows.push('.badge.unknown{background:rgba(251,191,36,.12);color:#fbbf24}');
-  rows.push('.curl{background:#0d1220;border:1px solid #26324a;border-radius:8px;padding:12px 14px;font-family:Consolas,Menlo,monospace;font-size:12.5px;line-height:1.9;color:#9fb2d1;overflow-x:auto}');
+  rows.push('.curl{background:#0d1220;border:1px solid #26324a;border-radius:8px;padding:12px 14px;font-family:Consolas,Menlo,monospace;font-size:.78125rem;line-height:1.9;color:#9fb2d1;overflow-x:auto}');
   rows.push('.curl b{color:#c9d6f0;font-weight:600}');
-  rows.push('.hint{display:none;margin-top:14px;padding:10px 12px;border-radius:8px;background:rgba(251,191,36,.08);border:1px solid rgba(251,191,36,.25);color:#fbbf24;font-size:12.5px;line-height:1.7}');
-  rows.push('.foot{margin-top:18px;font-size:12px;color:#5b6b8c;text-align:center}');
-  rows.push('.foot a{color:#7aa5ff;text-decoration:none}');
-  rows.push('@media (max-width:520px){.ip{font-size:17px}}');
+  rows.push('.hint{display:none;margin-top:14px;padding:10px 12px;border-radius:8px;background:rgba(251,191,36,.08);border:1px solid rgba(251,191,36,.25);color:#fbbf24;font-size:.78125rem;line-height:1.7}');
+  rows.push('.visually-hidden{position:absolute;clip-path:inset(50%);overflow:hidden;width:1px;height:1px;margin:-1px;padding:0;border:0;white-space:nowrap}');
+  rows.push('.foot{margin-top:18px;font-size:.75rem;color:#8fa0bd;text-align:center}');
+  rows.push('.foot a{display:inline-flex;align-items:center;min-block-size:24px;min-inline-size:24px;color:#7aa5ff;text-decoration:none}');
+  rows.push('@media (pointer:coarse){.foot a{min-block-size:44px;min-inline-size:44px}}');
+  rows.push('@media (max-width:32.5em){.ip{font-size:1.0625rem}}');
   rows.push('</style>');
   rows.push('</head>');
   rows.push('<body>');
   rows.push('<div class="wrap">');
   rows.push('<header><h1>IP 查询</h1><span id="verdict" class="__VERDICT_CLS__">__VERDICT__</span></header>');
-  rows.push('<div class="sub">返回你的公网 IP 地址，不含属地、ASN 信息</div>');
-  rows.push('<div class="field"><div class="lbl"><span>IPv4 地址</span><span class="status" id="v4-status">加载中…</span></div><div class="ip" id="v4">—</div></div>');
-  rows.push('<div class="field"><div class="lbl"><span>IPv6 地址</span><span class="status" id="v6-status">加载中…</span></div><div class="ip" id="v6">—</div></div>');
-  rows.push('<div class="field"><div class="lbl"><span>双栈测试</span><span class="status" id="test-status">加载中…</span></div><div class="ip" id="test">—</div></div>');
+  rows.push('<main>');
+  rows.push('<p class="sub">返回你的公网 IP 地址，不含属地、ASN 信息</p>');
+  rows.push('<dl>');
+  rows.push('<div class="field"><dt class="lbl"><span>IPv4 地址</span><span class="status" id="v4-status">加载中…</span></dt><dd class="ip" id="v4">—</dd></div>');
+  rows.push('<div class="field"><dt class="lbl"><span>IPv6 地址</span><span class="status" id="v6-status">加载中…</span></dt><dd class="ip" id="v6">—</dd></div>');
+  rows.push('<div class="field"><dt class="lbl"><span>双栈测试</span><span class="status" id="test-status">加载中…</span></dt><dd class="ip" id="test">—</dd></div>');
+  rows.push('</dl>');
   rows.push('<div class="curl">');
   rows.push('  # 命令行用法<br>');
   rows.push('  curl <b>4.__BASE__</b> → 返回你的 IPv4<br>');
   rows.push('  curl <b>test.__BASE__</b> → 返回本次连接 IP（IPv6 即 IPv6 访问优先）');
   rows.push('  </div>');
   rows.push('<div class="hint" id="hint">提示：当前为同源回退结果（未绑定自定义域名）。绑定自定义域名（全 CNAME，4. 站点关闭 IPv6 访问）后，4. 必返 IPv4，test. 返回本次连接 IP。</div>');
-  rows.push('<div class="foot"><a href="/webrtc">WebRTC 检查</a> · Powered by EdgeOne</div>');
+  rows.push('<p class="visually-hidden" id="announcer" role="status" aria-atomic="true"></p>');
+  rows.push('</main>');
+  rows.push('<footer class="foot"><a href="/webrtc">WebRTC 检查</a> · Powered by EdgeOne</footer>');
   rows.push('</div>');
   rows.push('<script>');
   rows.push(UI_SCRIPT);
@@ -196,13 +218,20 @@ const UI_TEMPLATE = (() => {
 
 function renderUi(family, base) {
   let html = UI_TEMPLATE;
-  // 占位符替换（徽章判定与 BASE），并做基础转义避免注入
+  // 占位符替换（徽章判定、资源提示与 BASE），并做基础转义避免注入
   const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const safeBase = esc(sanitizeBase(base));
   // 徽章判定收敛于 verdictFor（与浏览器 init 共用同一实现）；未知态为服务端专属『检测中…』（JS 加载后校准）
   const v = verdictFor(family) || { text: '检测中…', cls: 'badge unknown' };
   html = html.split('__VERDICT_CLS__').join(v.cls);
   html = html.split('__VERDICT__').join(v.text);
-  html = html.split('__BASE__').join(esc(sanitizeBase(base)));
+  // 跨子域 fetch 不携带凭据；anonymous 让预连接使用相同的 CORS 模式
+  const preconnect = canPreconnectSubdomains(base)
+    ? '<link rel="preconnect" href="https://4.' + safeBase + '" crossorigin="anonymous">\n' +
+      '<link rel="preconnect" href="https://test.' + safeBase + '" crossorigin="anonymous">'
+    : '';
+  html = html.split('__PRECONNECT__').join(preconnect);
+  html = html.split('__BASE__').join(safeBase);
   return html;
 }
 
