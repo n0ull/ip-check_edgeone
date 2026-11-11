@@ -37,12 +37,15 @@ Status: implemented
 ## Alternatives considered
 
 ### 保留宽松正则，仅消除重现（不严格化）
+
 改动最小，但继承原有正确性缺陷。按「正确性 > 兼容性」原则否决。
 
 ### 改用严格 IPv4 正则（如 `(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)` 四段）
+
 正则方案可行，但可读性差于逐段数值校验，且 JavaScript 正则无「捕获组内数值比较」能力，0-255 范围必须枚举。逐段 `parseInt` 更直白，选之。
 
 ### 从 WEBRTC_SCRIPT 移除 isIpv4，浏览器端全用宽松检测
+
 `extractIp` 解析 WebRTC ICE candidate 字符串时需要区分 IPv4/IPv6 候选，宽松检测不足以分辨（`fe80::1` 含点号的情况虽罕见但存在）。`extractIp` 必须用严格 `isIpv4`，因此序列化数组必须包含它。否决移除方案。
 
 ## Consequences

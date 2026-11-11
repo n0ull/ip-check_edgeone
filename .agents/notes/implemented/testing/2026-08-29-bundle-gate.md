@@ -19,12 +19,15 @@ Status: implemented
 ## Alternatives considered
 
 ### 打包产物与本地序列化字节一致断言
+
 esbuild AST 重印（引号、缩进、`\uXXXX` 转义、注释剥离）使两侧文本必然不同，断言永不成立。放弃（该差异是[import 调研笔记](../process/2026-08-27-edgeone-makers-import-support-investigation.md)记载的已知事实）。
 
 ### 打包产物复跑全部既有场景（webrtc 四分支 + ui 四路径）
+
 改名类断裂在关键路径（任何一次共享符号实调）即现，全量复跑只翻倍时长与断言数。放弃，保留最小关键路径集（按同类盲区增量扩充，不追求场景全量）。
 
 ### 静态标识符自洽检查（不做打包）
+
 不经平台转换即检查，拦不住打包期改名，且复刻 `browserScript` 内部知识。放弃——与[改名笔记](../bug-fix/2026-08-29-webrtc-free-identifier-esbuild-rename.md)同款备选。
 
 ## Consequences

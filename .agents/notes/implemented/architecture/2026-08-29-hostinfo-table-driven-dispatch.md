@@ -18,15 +18,19 @@ YAGNI 前提：子域集合被平台约束冻结（三域名定案，见[平台�
 ## Alternatives considered
 
 ### Why not 保留 switch + 一致性测试钉？
+
 钉是门禁不是构造——「红 → 机械更新钉 → 全绿」恰是[端点路径单源化](../simplification/2026-08-29-endpoint-path-fact-single-sourcing.md)要杀的陷阱本身；正确性 > 稳定性标准下漂移应在构造上不可能。
 
 ### Why not 删除 header 回退分支？
+
 赌平台恒给绝对 URL——本地 dev 行为未验证，风险不对称；2 行防御代码的存留成本低于赌错的全站代价。
 
 ### Why not header 路径保持不小写化？
+
 不可达分支的一致性修正确是边际收益，保留原样的判断同样成立；按「同一函数同一规则」取齐。若未来证实该分支永不可达而成为纯噪音，归档评估时一并裁决。
 
 ### Why not 子域清单函数化进页面（subdomains() 共享函数）？
+
 grab 的两张卡片 label 语义不同（v4/test 各自独立调用），循环化不贴合；且集合冻结，机器不值。
 
 ## Consequences

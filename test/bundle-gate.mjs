@@ -39,23 +39,43 @@ const V6 = '240e:390:abcd:1234::1';
 //    路由（出口 IP 端点 fact 路径）：打包后 run() 若失去 subdomainPath 声明（改名类）或
 //    请求漂移路径，此处当场红 ——
 {
-  const HOST_CAND = { candidate: { candidate: 'candidate:1 1 udp 2130706431 192.168.1.5 54321 typ host generation 0', type: 'host' } };
-  const SRFLX_CAND = { candidate: { candidate: 'candidate:2 1 udp 1694498815 203.0.113.7 56789 typ srflx raddr 0.0.0.0 rport 0', type: 'srflx' } };
+  const HOST_CAND = {
+    candidate: {
+      candidate: 'candidate:1 1 udp 2130706431 192.168.1.5 54321 typ host generation 0',
+      type: 'host',
+    },
+  };
+  const SRFLX_CAND = {
+    candidate: {
+      candidate: 'candidate:2 1 udp 1694498815 203.0.113.7 56789 typ srflx raddr 0.0.0.0 rport 0',
+      type: 'srflx',
+    },
+  };
   const handlerErrs = [];
   const { document, els } = makeDom();
   class MockPC {
-    createDataChannel() { return {}; }
-    createOffer() { return Promise.resolve({}); }
+    createDataChannel() {
+      return {};
+    }
+    createOffer() {
+      return Promise.resolve({});
+    }
     setLocalDescription() {
       const self = this;
       setTimeout(() => {
         for (const c of [HOST_CAND, SRFLX_CAND]) {
-          try { self.onicecandidate && self.onicecandidate(c); }
-          catch (e) { handlerErrs.push(e); }
+          try {
+            self.onicecandidate && self.onicecandidate(c);
+          } catch (e) {
+            handlerErrs.push(e);
+          }
         }
         setTimeout(() => {
-          try { self.onicecandidate && self.onicecandidate({ candidate: null }); }
-          catch (e) { handlerErrs.push(e); }
+          try {
+            self.onicecandidate && self.onicecandidate({ candidate: null });
+          } catch (e) {
+            handlerErrs.push(e);
+          }
         }, 5);
       }, 5);
       return Promise.resolve();
@@ -67,8 +87,11 @@ const V6 = '240e:390:abcd:1234::1';
     return { ok: true, text: async () => V4 + '\n' };
   };
   let err = null;
-  try { runScript(webrtcBundle.WEBRTC_SCRIPT, { document, RTCPeerConnection: MockPC, fetch }); }
-  catch (e) { err = e; }
+  try {
+    runScript(webrtcBundle.WEBRTC_SCRIPT, { document, RTCPeerConnection: MockPC, fetch });
+  } catch (e) {
+    err = e;
+  }
   const btn = document.getElementById('run');
   const bound = typeof btn.listeners.click === 'function';
   if (bound) {
@@ -76,10 +99,27 @@ const V6 = '240e:390:abcd:1234::1';
     await new Promise((r) => setTimeout(r, 50));
   }
   check('打包产物：内嵌 JS 可执行且按钮已绑定', !err && bound, err ? err.message : '');
-  check('打包产物：ICE 处理器无未声明标识符错误', handlerErrs.length === 0, handlerErrs.map((e) => e.message).join('; '));
-  check('打包产物：公网 IP（srflx）已提取', els['pub'].textContent === '203.0.113.7', 'got: ' + els['pub'].textContent);
-  check('打包产物：局域网 IP（host）已提取', els['loc'].textContent === '192.168.1.5', 'got: ' + els['loc'].textContent);
-  check('打包产物：出口一致判定未发现泄漏', els['verdict'].className === 'verdict ok' && els['verdict'].textContent.includes('未发现 WebRTC 泄漏'), 'got: ' + els['verdict'].textContent);
+  check(
+    '打包产物：ICE 处理器无未声明标识符错误',
+    handlerErrs.length === 0,
+    handlerErrs.map((e) => e.message).join('; '),
+  );
+  check(
+    '打包产物：公网 IP（srflx）已提取',
+    els['pub'].textContent === '203.0.113.7',
+    'got: ' + els['pub'].textContent,
+  );
+  check(
+    '打包产物：局域网 IP（host）已提取',
+    els['loc'].textContent === '192.168.1.5',
+    'got: ' + els['loc'].textContent,
+  );
+  check(
+    '打包产物：出口一致判定未发现泄漏',
+    els['verdict'].className === 'verdict ok' &&
+      els['verdict'].textContent.includes('未发现 WebRTC 泄漏'),
+    'got: ' + els['verdict'].textContent,
+  );
   check('打包产物：按钮恢复可点', btn.disabled === false);
 }
 
@@ -103,10 +143,24 @@ const V6 = '240e:390:abcd:1234::1';
   const { result } = runScript(SCRIPT, { document, fetch });
   await result;
   await new Promise((r) => setTimeout(r, 20));
-  check('打包产物：双栈 v4/test 字段填充', els['v4'].textContent === V4 && els['test'].textContent === V6, 'got: ' + els['v4'].textContent + ' / ' + els['test'].textContent);
-  check('打包产物：徽章判定 IPv6 访问优先（familyOf→verdictFor 链可用）', els['verdict'].textContent === 'IPv6 访问优先' && els['verdict'].className === 'badge ipv6');
-  check('打包产物：IPv6 卡片由 test 派生', els['v6'].textContent === V6 && els['v6-status'].textContent === 'OK');
-  check('打包产物：不请求 6. 子域', !calls.some((u) => u.indexOf('://6.') !== -1), 'calls: ' + calls.join(', '));
+  check(
+    '打包产物：双栈 v4/test 字段填充',
+    els['v4'].textContent === V4 && els['test'].textContent === V6,
+    'got: ' + els['v4'].textContent + ' / ' + els['test'].textContent,
+  );
+  check(
+    '打包产物：徽章判定 IPv6 访问优先（familyOf→verdictFor 链可用）',
+    els['verdict'].textContent === 'IPv6 访问优先' && els['verdict'].className === 'badge ipv6',
+  );
+  check(
+    '打包产物：IPv6 卡片由 test 派生',
+    els['v6'].textContent === V6 && els['v6-status'].textContent === 'OK',
+  );
+  check(
+    '打包产物：不请求 6. 子域',
+    !calls.some((u) => u.indexOf('://6.') !== -1),
+    'calls: ' + calls.join(', '),
+  );
 }
 
 // —— index.js 打包产物：同源回退分支（直连子域不可达 → 回退路径）。复刻真实拓扑：
@@ -120,7 +174,12 @@ const V6 = '240e:390:abcd:1234::1';
     const p = subdomainPath(sub);
     const req = new Request('https://ip.example.com' + p);
     Object.defineProperty(req, 'eo', { value: { clientIp: V4, geo: {} }, enumerable: true });
-    const res = await webrtcBundle.onRequest({ request: req, params: {}, env: {}, waitUntil: () => {} });
+    const res = await webrtcBundle.onRequest({
+      request: req,
+      params: {},
+      env: {},
+      waitUntil: () => {},
+    });
     routes[p] = { body: await res.text() };
   }
   const fetch = async (url) => {
@@ -135,8 +194,16 @@ const V6 = '240e:390:abcd:1234::1';
   const { result } = runScript(SCRIPT, { document, fetch });
   await result;
   await new Promise((r) => setTimeout(r, 20));
-  check('打包产物：同源回退 v4 字段填充', els['v4'].textContent === V4, 'got: ' + els['v4'].textContent);
-  check('打包产物：回退抓取命中端点路径 fact', calls.indexOf(subdomainPath('4')) !== -1 && calls.indexOf(subdomainPath('test')) !== -1, 'calls: ' + calls.join(', '));
+  check(
+    '打包产物：同源回退 v4 字段填充',
+    els['v4'].textContent === V4,
+    'got: ' + els['v4'].textContent,
+  );
+  check(
+    '打包产物：回退抓取命中端点路径 fact',
+    calls.indexOf(subdomainPath('4')) !== -1 && calls.indexOf(subdomainPath('test')) !== -1,
+    'calls: ' + calls.join(', '),
+  );
   check('打包产物：回退后提示条显示', els['hint'].style.display === 'block');
 }
 

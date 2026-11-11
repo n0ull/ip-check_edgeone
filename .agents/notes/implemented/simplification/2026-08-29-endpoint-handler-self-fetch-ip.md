@@ -15,12 +15,15 @@ handler 自取：`handleV4(request)` / `handleTest(request)` 在体内直调 `ge
 ## Alternatives considered
 
 ### Why not 保留入口 switch 前预计算（handler 自取但入口不动）？
+
 diff 最小，但 4./test. 请求的预计算变死代码（同请求 `getClientIp` 跑两次），且同一文件「handler 自取」与「入口预计算」两种风格并存——稳定性视角的妥协，买不到任何正确性。
 
 ### Why not /api/self 提为 handleSelf 进 shared？
+
 shared interface 再添一员、'unknown' 语义随迁，但单调用点零杠杆（不拉重量的抽象就内联）；本候选方向是收拢不是扩张。
 
 ### Why not UI 分支一并提为 handleUi？
+
 renderUi 已是 UI 模块唯一 interface（见[renderUi UI 模块 interface 笔记](../architecture/2026-08-29-renderui-ui-module-interface.md)），再包一层 handler 只是把三分支调用变四分支透传。
 
 ## Consequences

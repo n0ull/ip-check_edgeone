@@ -1,0 +1,10 @@
+node_modules/
+dist/
+.edgeone/
+.tef_dist/
+*.log
+
+# 冻结的历史决策与第三方指南不随格式化改写
+.agents/notes/archived/
+.agents/skills/modern-web-guidance/
+skills-lock.json

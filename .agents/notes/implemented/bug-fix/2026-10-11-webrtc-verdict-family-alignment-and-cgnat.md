@@ -24,9 +24,11 @@ Status: implemented
 ## Alternatives considered
 
 ### Why not 族错配时新增独立文案/第五分支？
+
 族错配与 STUN 不可达对用户是同一语义——「本次无法完成对比」；现有 warn 文案补一成因即如实。为新状态造分支违反 YAGNI（无用户可见需求区分两者）。
 
 ### Why not 判定策略表/可配置私网段/多 STUN 重试？
+
 评审中提出并否决：无当前真实需求来源（无事故、无契约、无用户可见缺陷），多 STUN 且直接违反平台约束（stun.miwifi.com:3478 一套）。
 
 ## Consequences

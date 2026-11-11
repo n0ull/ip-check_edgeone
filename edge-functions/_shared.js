@@ -19,7 +19,9 @@ export function isIpv4(ip) {
   if (parts.length !== 4) return false;
   return parts.every((p) => {
     if (p.length === 0 || p.length > 3) return false;
-    for (let i = 0; i < p.length; i++) { if (p[i] < '0' || p[i] > '9') return false; }
+    for (let i = 0; i < p.length; i++) {
+      if (p[i] < '0' || p[i] > '9') return false;
+    }
     const n = parseInt(p, 10);
     return n >= 0 && n <= 255;
   });
@@ -56,9 +58,17 @@ export function getClientIp(request) {
       // 生产环境：即使 eo.clientIp 缺失也不再回退代理头（防伪造），宁可返回空
       return typeof eo.clientIp === 'string' ? eo.clientIp : '';
     }
-  } catch (_) { /* ignore */ }
+  } catch (_) {
+    /* ignore */
+  }
   const h = request.headers;
-  for (const name of ['x-forwarded-for', 'x-real-ip', 'true-client-ip', 'eo-client-ip', 'cf-connecting-ip']) {
+  for (const name of [
+    'x-forwarded-for',
+    'x-real-ip',
+    'true-client-ip',
+    'eo-client-ip',
+    'cf-connecting-ip',
+  ]) {
     const v = h.get(name);
     if (!v) continue;
     const first = String(v).split(',')[0].trim();
@@ -68,13 +78,16 @@ export function getClientIp(request) {
 }
 
 export function baseHeaders(extra) {
-  return Object.assign({
-    'content-type': 'text/plain; charset=utf-8',
-    'cache-control': 'no-store, no-cache, must-revalidate',
-    'cdn-cache-control': 'no-store',
-    'access-control-allow-origin': '*',
-    'x-powered-by': 'EdgeOne Makers',
-  }, extra || {});
+  return Object.assign(
+    {
+      'content-type': 'text/plain; charset=utf-8',
+      'cache-control': 'no-store, no-cache, must-revalidate',
+      'cdn-cache-control': 'no-store',
+      'access-control-allow-origin': '*',
+      'x-powered-by': 'EdgeOne Makers',
+    },
+    extra || {},
+  );
 }
 
 function textResponse(body, status, extra) {
@@ -90,7 +103,11 @@ export function jsonResponse(obj, status) {
 
 function wantsJson(request) {
   let u = null;
-  try { u = new URL(request.url); } catch (_) { /* ignore */ }
+  try {
+    u = new URL(request.url);
+  } catch (_) {
+    /* ignore */
+  }
   if (u && u.searchParams.get('format') === 'json') return true;
   const acc = request.headers.get('accept') || '';
   return acc.indexOf('application/json') !== -1;
@@ -121,8 +138,8 @@ export function handleV4(request) {
   if (isIpv6(ip)) {
     return textResponse(
       '当前通过 IPv6 连接，无法获取您的 IPv4 地址。\n' +
-      '请在 4.<domain> 的站点设置中关闭 IPv6 访问（强制仅 IPv4 可达），或改用 test 端点。\n',
-      400
+        '请在 4.<domain> 的站点设置中关闭 IPv6 访问（强制仅 IPv4 可达），或改用 test 端点。\n',
+      400,
     );
   }
   if (wantsJson(request)) return jsonResponse({ ip, family: 'IPv4', service: 'edgeone-ip' });

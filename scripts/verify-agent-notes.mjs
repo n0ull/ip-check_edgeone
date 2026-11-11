@@ -17,10 +17,18 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const notesDir = path.join(root, '.agents', 'notes');
 const LIFECYCLES = ['proposed', 'implemented', 'rejected', 'archived'];
 const CLASSES = ['architecture', 'feature', 'bug-fix', 'simplification', 'process', 'testing'];
-const IMPLEMENTED_BANNED = ['## Proposal', '## Plan', '## Migration plan', '## Acceptance criteria'];
+const IMPLEMENTED_BANNED = [
+  '## Proposal',
+  '## Plan',
+  '## Migration plan',
+  '## Acceptance criteria',
+];
 
 let failures = 0;
-const fail = (rel, msg) => { failures++; console.log('✘ ' + rel + ': ' + msg); };
+const fail = (rel, msg) => {
+  failures++;
+  console.log('✘ ' + rel + ': ' + msg);
+};
 const ok = (rel) => console.log('✔ ' + rel);
 
 function walk(dir, rel, cb) {
@@ -38,40 +46,86 @@ const skip = (name) => /^(AGENTS|CLAUDE|README)(\..+)?\.md$/.test(name) || name 
 walk(notesDir, '', (p, rel) => {
   const parts = rel.split('/');
   if (skip(parts[parts.length - 1])) return;
-  if (parts.length !== 3) { fail(rel, '路径层级不符 {lifecycle}/{class}/yyyy-mm-dd-topic.md'); return; }
+  if (parts.length !== 3) {
+    fail(rel, '路径层级不符 {lifecycle}/{class}/yyyy-mm-dd-topic.md');
+    return;
+  }
   const [life, cls, file] = parts;
-  if (!LIFECYCLES.includes(life)) { fail(rel, '未知生命周期目录: ' + life); return; }
-  if (!CLASSES.includes(cls)) { fail(rel, '未知分类目录: ' + cls); return; }
-  if (!/^\d{4}-\d{2}-\d{2}-.+\.md$/.test(file)) { fail(rel, '文件名不符合 yyyy-mm-dd-topic-title.md'); return; }
+  if (!LIFECYCLES.includes(life)) {
+    fail(rel, '未知生命周期目录: ' + life);
+    return;
+  }
+  if (!CLASSES.includes(cls)) {
+    fail(rel, '未知分类目录: ' + cls);
+    return;
+  }
+  if (!/^\d{4}-\d{2}-\d{2}-.+\.md$/.test(file)) {
+    fail(rel, '文件名不符合 yyyy-mm-dd-topic-title.md');
+    return;
+  }
   const text = readFileSync(p, 'utf8');
   const lines = text.split(/\r?\n/);
   // 头部块：前 3 行内应有 # Agent Note: 与 Status:
   const head = lines.slice(0, 3);
   const h1 = head.find((l) => l.startsWith('# Agent Note: '));
   const st = head.find((l) => l.startsWith('Status: '));
-  if (!h1) { fail(rel, '缺少 # Agent Note: 头'); return; }
-  if (!st) { fail(rel, '缺少 Status: 行'); return; }
+  if (!h1) {
+    fail(rel, '缺少 # Agent Note: 头');
+    return;
+  }
+  if (!st) {
+    fail(rel, '缺少 Status: 行');
+    return;
+  }
   const status = st.slice(8);
-  if (life === 'implemented' && status !== 'implemented') fail(rel, 'Status 与目录不符: 期望 implemented');
+  if (life === 'implemented' && status !== 'implemented')
+    fail(rel, 'Status 与目录不符: 期望 implemented');
   if (life === 'proposed' && status !== 'proposed') fail(rel, 'Status 与目录不符: 期望 proposed');
-  if (life === 'rejected' && !status.startsWith('rejected')) fail(rel, 'Status 与目录不符: 期望 rejected — <原因>');
-  if (life === 'archived' && status !== 'implemented') fail(rel, '归档笔记 Status 必须为 implemented');
-  if (!text.includes('## Problem')) { fail(rel, '缺少 ## Problem'); return; }
-  if (!text.includes('## Alternatives considered')) { fail(rel, '缺少 ## Alternatives considered'); return; }
+  if (life === 'rejected' && !status.startsWith('rejected'))
+    fail(rel, 'Status 与目录不符: 期望 rejected — <原因>');
+  if (life === 'archived' && status !== 'implemented')
+    fail(rel, '归档笔记 Status 必须为 implemented');
+  if (!text.includes('## Problem')) {
+    fail(rel, '缺少 ## Problem');
+    return;
+  }
+  if (!text.includes('## Alternatives considered')) {
+    fail(rel, '缺少 ## Alternatives considered');
+    return;
+  }
   if (life === 'implemented' || life === 'archived') {
-    if (!text.includes('## Decision')) { fail(rel, '缺少 ## Decision'); return; }
-    if (!text.includes('## Consequences')) { fail(rel, '缺少 ## Consequences'); return; }
+    if (!text.includes('## Decision')) {
+      fail(rel, '缺少 ## Decision');
+      return;
+    }
+    if (!text.includes('## Consequences')) {
+      fail(rel, '缺少 ## Consequences');
+      return;
+    }
     for (const b of IMPLEMENTED_BANNED) {
-      if (text.includes(b)) { fail(rel, 'implemented 禁止提案期章节: ' + b); return; }
+      if (text.includes(b)) {
+        fail(rel, 'implemented 禁止提案期章节: ' + b);
+        return;
+      }
     }
   }
   if (life === 'proposed') {
-    if (!text.includes('## Proposal')) { fail(rel, '缺少 ## Proposal'); return; }
-    if (!text.includes('## Acceptance criteria')) { fail(rel, '缺少 ## Acceptance criteria'); return; }
-    if (!text.includes('## Risks')) { fail(rel, '缺少 ## Risks'); return; }
+    if (!text.includes('## Proposal')) {
+      fail(rel, '缺少 ## Proposal');
+      return;
+    }
+    if (!text.includes('## Acceptance criteria')) {
+      fail(rel, '缺少 ## Acceptance criteria');
+      return;
+    }
+    if (!text.includes('## Risks')) {
+      fail(rel, '缺少 ## Risks');
+      return;
+    }
   }
   if (life === 'archived') {
-    if (!/^Archived: \d{4}-\d{2}-\d{2}$/m.test(text)) fail(rel, '归档笔记缺少 Archived: YYYY-MM-DD 行');
+    if (!/^Archived: \d{4}-\d{2}-\d{2}$/m.test(text))
+      fail(rel, '归档笔记缺少 Archived: YYYY-MM-DD 行');
   }
   ok(rel);
 });

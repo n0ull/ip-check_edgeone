@@ -22,12 +22,15 @@ Status: implemented
 ## Alternatives considered
 
 ### browserScript 把序列化函数绑定回规范导出名（`var isIpv4 = (function isIpv42…)`）
+
 机制层免疫任何改名，但变更序列化契约：波及 `uiScriptFor ≡ renderUi 脚本子串` 逐字断言（[renderUi interface 笔记](../architecture/2026-08-29-renderui-ui-module-interface.md)）与传递闭包拣选逻辑，复杂度落进 serializer。打包门禁已把改名漂移变成测试期必现，冗余防御不值其价。放弃；门禁若被未来构建器变更击穿再评估。
 
 ### 只修 import，不加门禁
+
 一行改动即恢复线上，但盲区原样保留——未来页面脚本新增共享符号引用而忘 import 时，同类事故照常上线。放弃。
 
 ### 静态自洽断言（脚本中被调用标识符皆有声明，不做打包）
+
 不经平台转换即检查：既复刻 `browserScript` 机制内部知识（违反「测试断言用户可见契约」），又拦不住改名——改名恰恰发生在打包转换时。放弃，改行为级断言。
 
 ## Consequences

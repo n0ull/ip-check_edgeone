@@ -1,174 +1,151 @@
-# IP 查询服务（EdgeOne Makers · Edge Functions）
+# IP 查询服务
 
 [![使用 EdgeOne Makers 部署](https://cdnstatic.tencentcs.com/edgeone/pages/deploy.svg)](https://console.cloud.tencent.com/edgeone/makers/new?repository-url=https%3A%2F%2Fgithub.com%2Fn0ull%2Fip-check_edgeone&project-name=ip-check)
 
-> 点击上方按钮以本仓库为部署源创建 Makers 项目（其他仓库替换链接中的 `repository-url` 即可，见[部署按钮文档](https://cloud.tencent.com/document/product/1552/127397)）。
+用 EdgeOne Edge Functions 返回访问者的公网 IP。下文以 `example.com` 为例，请替换为你的域名。
 
-基于腾讯云 [EdgeOne Makers](https://cloud.tencent.com/document/product/1552/127423)（原 EdgeOne Pages）的 **Edge Functions（边缘函数）** 实现的轻量 IP 查询服务，无后端、无数据库、免费额度即可运行：
+## 部署
 
-- `curl 4.ip.<域名>` → 直接返回访问者的 **IPv4** 地址（纯文本）
-- `curl test.ip.<域名>` → 返回本次双栈连接实际使用的 IP：**返回 IPv6 地址即代表 IPv6 访问优先**（该 IPv6 即你的 IPv6 地址）
-- 浏览器访问 `https://ip.<域名>` → 查询网页（UI），展示 IPv4、IPv6（经双栈测试派生）、是否 IPv6 优先
-- 浏览器访问 `https://ip.<域名>/webrtc` → WebRTC 泄漏检查（公网/局域网 IP 与泄漏判定，结果由浏览器本地计算；检测前披露第三方 STUN 请求）
-- 仅返回 IP 地址，不包含 IP 属地、ASN 信息
+1. 准备已完成实名认证的腾讯云账号和一个域名。使用全球可用区（不含中国大陆）时无需 ICP 备案，改回含中国大陆区域则需要备案。
+2. 点击上方按钮创建 Makers 项目。需要通过推送持续部署时，请使用自己的 fork，并将部署链接中的 `repository-url` 改为 fork 地址；之后推送 `main` 即可发布。
+3. 在 Makers「域名管理」中添加三个域名，并按平台提示完成验证：
 
-两页使用语义地标与描述列表；主页查询完成后汇总播报结果，WebRTC 判定更新时通过礼貌状态区播报。WebRTC 多个地址逐行显示。字号使用 `rem` 并声明 `text-scale`；交互目标至少 24px，触摸设备至少 44px。
+   ```text
+   ip.example.com
+   4.ip.example.com
+   test.ip.example.com
+   ```
 
-## 工作原理
+4. 平台会为每个域名分配 CNAME 目标，将 `ip`、`4.ip`、`test.ip` 分别指向各自目标，不要混用。三条记录都只能使用 CNAME，不能用 A/AAAA 替代。使用 Cloudflare 时必须选择 **DNS only（灰云）**，否则返回的会是 Cloudflare 节点地址。
+5. 关闭 `4.ip.example.com` 的 IPv6 访问，保持另外两个域名开启。三个域名均开启 HTTPS 强制跳转（301）、HTTP/2、HSTS（`max-age=31536000` + `includeSubDomains`，preload 关）和 OCSP 装订。
 
-客户端 IP 由边缘节点通过 `request.eo.clientIp` 注入，不依赖任何第三方服务。
+## 使用
 
-**`4.` 如何强制 IPv4**：Makers 控制台支持对每个站点（自定义域名）单独设置 IPv6 访问，开关只有『关（仅 IPv4）』与『开（双栈）』两个状态。`4.` 站点关闭 IPv6 后，平台不再提供该域名的 IPv6 接入，双栈客户端（Happy Eyeballs）自动回退 IPv4 连接，函数必然看到 IPv4 源地址。IPv6 地址由 `test.` 的双栈结果派生（设计决策见[架构笔记](.agents/notes/implemented/architecture/2026-08-14-platform-constraints-and-three-domain-design.md)）。
+```bash
+# 只返回 IPv4
+curl https://4.ip.example.com/
 
-**网页抓取策略**：卡片优先请求 `4.`、`test.` 子域，IPv6 卡片由双栈测试结果派生；未绑定自定义域名时自动回退到 `/4`、`/test` 路径端点并显示提示条，绑定后自动切换为精确结果。自定义域名页面为两个子域输出匿名 CORS `preconnect`；平台默认域名（`*.edgeone.site`）与本地主机不输出。
+# 返回本次连接使用的 IP；返回 IPv6 即代表 IPv6 访问优先
+curl https://test.ip.example.com/
 
-## 项目结构
-
-```text
-ip-check/
-├── edgeone.json            # Makers 项目配置（默认空即可）
-├── package.json
-├── edge-functions/
-│   ├── _shared.js          # 共享工具函数与端点处理器（index.js / [[default]].js 共用）
-│   ├── index.js            # 匹配 "/"：查询网页 + 按 Host 分发 4./test.
-│   └── [[default]].js      # 匹配其余路径：/4 /test /api/self /webrtc 等路径式端点
-├── .githooks/
-│   └── pre-commit          # 提交前预检（npm install 自动启用，见「二、本地调试」）
-├── scripts/
-│   ├── verify-agent-notes.mjs  # Agent Note 格式校验
-│   └── install-hooks.mjs       # 启用 .githooks（npm prepare 触发）
-└── test/
-    ├── simulate.mjs        # Host 分发与路径端点逻辑断言
-    ├── ui-dom.mjs          # 主页脚本（UI_SCRIPT）的 DOM 沙箱测试
-    ├── webrtc-dom.mjs      # WebRTC 页脚本（WEBRTC_SCRIPT）的 DOM 沙箱测试
-    ├── bundle-gate.mjs     # 打包门禁：esbuild 复刻平台构建后断言页面脚本行为
-    └── helpers/
-        └── dom-sandbox.mjs # 两个 DOM 沙箱测试共享的 mock/vm 助手
+# JSON 输出
+curl "https://test.ip.example.com/?format=json"
 ```
 
-本项目是**完整的可部署项目**：本目录即项目根，无需执行 `create`/`init`。
+网页入口：
 
-## 一、部署前准备
+- `https://ip.example.com/`：查看 IPv4、IPv6 和双栈判定。
+- `https://ip.example.com/webrtc`：检查 WebRTC 暴露的公网与局域网地址。检测结果在本机计算，但公共 STUN 服务可以看到你的公网 IP，页面会在检测前提示。
 
-1. 腾讯云账号并完成实名认证，在 [EdgeOne Makers 控制台](https://console.cloud.tencent.com/edgeone/makers) 一键开通（免费版即可）；
-2. 一个域名（本项目部署在『全球可用区（不含中国大陆）』，**无需 ICP 备案**）；
-3. Node.js 18+；本地调试或冒烟部署需 CLI：
+IPv4 连接无法证明 IPv6 是否存在，因此不会显示“IPv6 优先”。
+
+## 可选：CLI 直传与默认域名
+
+<details>
+<summary>展开</summary>
+
+GitHub Provider 项目不能使用 CLI 直传。以下命令仅适用于临时创建的 Upload Provider 项目：
+
+```bash
+# 将 ip-check-preview 替换为你的项目名
+edgeone makers deploy -n ip-check-preview -a overseas
+edgeone makers deploy -n ip-check-preview -e preview -a overseas
+```
+
+每次部署都要带 `-a overseas`，漏带会回退到 `global`（含中国大陆）。区域在首次部署时确定，换区域会另建同名项目，不能通过再次部署修改。
+
+默认域名默认开启访问保护，直接访问返回 401。浏览器先打开部署输出中带有 `eo_token`、`eo_time` 参数的完整令牌 URL，写入 Cookie 后即可访问。使用 curl 时，改为保存并携带 Cookie：
+
+```bash
+DEFAULT_URL='https://project-id.edgeone.site'
+TOKEN_URL='粘贴部署输出中的完整令牌 URL'
+curl -L -c cookies.txt "$TOKEN_URL"
+curl -b cookies.txt "$DEFAULT_URL/test"
+```
+
+`cookies.txt` 含访问凭证，已加入 `.gitignore`，验证后可删除。绑定自定义域名后不需要令牌。
+
+</details>
+
+## 本地开发
+
+<details>
+<summary>展开</summary>
+
+需要 Node.js 18.12+ 和 EdgeOne CLI：
 
 ```bash
 npm install -g edgeone
-edgeone login       # 按提示选择 China 国内站，浏览器弹窗完成授权
-```
-
-## 二、本地调试
-
-```bash
-npm install        # 安装 devDependencies（esbuild，打包门禁用）并自动启用 pre-commit 钩子
+edgeone login
+npm install
 edgeone makers dev
 ```
 
-本地服务默认运行在 **8088** 端口：`/` → 查询网页，`/4` `/test` → 路径式端点（本地无 `request.eo`，回退读取 `X-Forwarded-For`）。
+本地服务位于 `http://localhost:8088`。`/4` 和 `/test` 可用于本地验证；没有 `request.eo` 时，本地函数从代理头读取测试 IP。
 
-也可以先运行纯逻辑验证（无需任何环境）：
+提交前运行：
 
 ```bash
+npm run format:check
+node --check edge-functions/index.js
+node --check "edge-functions/[[default]].js"
+node --check edge-functions/_shared.js
 npm test
 ```
 
-> `npm test` 一次跑完全部本地门禁（逻辑断言、双页 DOM 沙箱、Agent Note 格式等；构成以 `package.json` 的 `test` script 为权威）。
-> pre-commit 钩子随 `npm install` 自动启用（`core.hooksPath=.githooks`），提交前自动执行语法检查与 `npm test`。
+需要自动修正格式时运行 `npm run format`。
 
-## 三、部署
+`npm install` 会启用仓库内的 pre-commit：先格式化暂存文件，再执行语法检查和测试。
 
-### 生产部署：推送即发布（控制台 Git 集成）
-
-项目 `ip-check` 为 GitHub Provider（经上方一键部署按钮以仓库为源创建）：**推送 main 即触发平台侧构建与生产发布**，构建日志在 Makers 控制台查看。
-
-> ⚠️ **Provider 约束**：GitHub Provider 的项目（如本项目）不支持 CLI 直传，`edgeone makers deploy` 会报 Provider 冲突；CLI 直传仅适用于 Upload Provider 项目（见下节）。
-
-### 本地 CLI 直传（仅限 Upload Provider 项目，如临时冒烟）
-
-```bash
-edgeone makers deploy -n <项目名> -a overseas             # 生产环境（全球可用区，不含中国大陆）
-edgeone makers deploy -n <项目名> -e preview -a overseas  # 预览环境
-```
-
-适用于新建的一次性项目（如改动冒烟验证）；对 `ip-check` 不可用（Provider 冲突，见上）。
-
-> ⚠️ **`-a` 区域参数不会持久化**，每次 CLI 部署都必须携带（漏带回退 `global` 含中国大陆）；区域是部署时绑定属性，换区域会导致 CLI 另建同名项目（见[部署管理笔记](.agents/notes/implemented/process/2026-08-14-deployment-area-and-domain-management.md)）。
-
-**默认域名访问保护**：CLI 直传项目的默认域名（`<项目名>-<随机串>.<区域后缀>`）默认开启访问保护，直接访问返回 401；用部署输出中携带 `eo_token`/`eo_time` 参数的 URL 访问一次，浏览器种下授权 Cookie 后即可正常访问。绑定自定义域名（第四节）后无需令牌，正式使用一律走自定义域名。
-
-## 四、域名与 DNS 配置（关键步骤）
-
-### 1. 添加自定义域名
-
-Makers 项目 → **域名管理**，依次添加 3 个域名（免费版支持 200 个），按弹窗指引完成归属权验证，平台自动签发免费 SSL 证书：
+主要目录：
 
 ```text
-ip.example.com
-4.ip.example.com
-test.ip.example.com
+edge-functions/  页面、IP 端点和共享实现
+test/            逻辑、DOM 沙箱与打包测试
+scripts/         钩子安装和 Agent Note 校验
+.agents/         开发约定与决策记录
 ```
 
-### 2. 配置 DNS 记录
+</details>
 
-每个域名添加后，平台给出 CNAME 目标（形如 `a4285573.xxx.example.com.dns.edgeone.site.`）。**所有记录统一 CNAME**（EdgeOne 只提供 CNAME 接入）：`ip`、`4.ip`、`test.ip` 三条记录分别指向各自分配的 CNAME。
-若 DNS 托管在 Cloudflare，必须 **DNS only（灰云）**——橙云代理会使 `request.eo.clientIp` 拿到 CF 节点地址，IP 回显失真。
+## 端点与配置参考 <a id="endpoints"></a>
 
-### 3. 站点设置（IPv6 访问与 HTTP/2）
+<details>
+<summary>展开</summary>
 
-在控制台进入**每个自定义域名**的设置（域名管理 → 对应域名 → 编辑/设置）：
+| 端点                         | 返回                                  |
+| ---------------------------- | ------------------------------------- |
+| `https://ip.<域名>/`         | 查询网页                              |
+| `https://4.ip.<域名>/`       | 纯文本 IPv4                           |
+| `https://test.ip.<域名>/`    | 本次连接使用的 IP                     |
+| `https://ip.<域名>/4`        | 与 `4.` 相同，供本地或同源回退使用    |
+| `https://ip.<域名>/test`     | 与 `test.` 相同，供本地或同源回退使用 |
+| `https://ip.<域名>/api/self` | 包含 `ip` 和 `family` 的 JSON         |
+| `https://ip.<域名>/webrtc`   | WebRTC 检查页                         |
 
-| 域名 | IPv6 访问 | HTTP/2 | 效果 |
-| --- | --- | --- | --- |
-| `ip.example.com` | 开 | 开 | 双栈网页 |
-| `4.ip.example.com` | **关** | 开 | **强制仅 IPv4 可达**，curl 必返 IPv4 |
-| `test.ip.example.com` | 开 | 开 | 双栈测试 |
+`4.`、`test.`、`/4` 和 `/test` 支持 `?format=json` 或 `Accept: application/json`。`/api/self` 始终返回 JSON。
 
-三个域名统一开启：HTTPS 强制跳转（301）、HSTS（`max-age=31536000` + `includeSubDomains`，preload 关）、OCSP 装订。
+IPv6 连接访问 `test.` 时的 JSON 示例：
 
-> 若控制台只有项目级 IPv6 开关：关闭项目 IPv6 会使三个域名全部变为仅 IPv4，`test.` 失去 IPv6 能力。原则：`4.` 的 IPv4 语义优先保证，`test.` 的 IPv6 判定能力次之（可将 `4.` 拆到第二个 Makers 项目）。
-
-### 4. 验证
-
-```bash
-curl https://4.ip.example.com/       # 期望：你的 IPv4 地址（4. 站点已关 IPv6，仅 IPv4 可达）
-curl https://test.ip.example.com/    # 期望：本次连接 IP；若为 IPv6 地址则 IPv6 访问优先（该地址即你的 IPv6）
-curl "https://test.ip.example.com/?format=json"   # JSON：{"ip":"...","family":"IPv6","ipv6Preferred":true}
+```json
+{
+  "ip": "...",
+  "family": "IPv6",
+  "service": "edgeone-ip",
+  "ipv6Preferred": true
+}
 ```
 
-浏览器打开 `https://ip.example.com/`：同时展示 IPv4 / IPv6 / 是否 IPv6 优先。
-绑定自定义域名前，可用默认域名 + 部署输出的令牌 URL 验证路径端点（网页的 IPv4/IPv6 卡片需绑定域名后才能抓到对应子域）。
+`/api/self` 返回形如 `{"ip":"...","family":"IPv4","service":"edgeone-ip"}` 的 JSON。
 
-## 五、端点汇总 <a id="endpoints"></a>
+端点仅接受 GET 和 HEAD，其他方法返回 405 并带 `Allow: GET, HEAD`。IP 响应包含 `Access-Control-Allow-Origin: *` 和 `Cache-Control: no-store`。`x-ip-family` 表示协议族；只有 IPv6 连接才会返回 `x-ip-preferred: IPv6` 和 JSON 字段 `ipv6Preferred`。
 
-| 端点 | 返回 | 说明 |
-| --- | --- | --- |
-| `https://ip.<域名>/` | HTML 网页 | 展示 IPv4、IPv6、是否 IPv6 优先 |
-| `https://4.ip.<域名>/` | 纯文本 IPv4 | 站点关闭 IPv6 访问后仅 IPv4 可达，必返 IPv4 |
-| `https://test.ip.<域名>/` | 纯文本连接 IP | IPv6 即 IPv6 访问优先 |
-| `https://ip.<域名>/4` | 纯文本 IPv4 | 路径式（本地调试用） |
-| `https://ip.<域名>/test` | 纯文本连接 IP | 路径式（本地调试用） |
-| `https://ip.<域名>/api/self` | JSON | `{"ip": "...", "family": "IPv4\|IPv6"}` |
-| `https://ip.<域名>/webrtc` | HTML 检查页 | WebRTC 公网/局域网 IP 检测与泄漏判定（浏览器端） |
+生产环境的 IP 回显只读取 `request.eo.clientIp`，不使用可伪造的代理头。网页优先请求 `4.`、`test.` 子域，未配置自定义域名时回退到 `/4`、`/test`。自定义域名页面会预连接两个子域，平台默认域名和本地主机不预连接。
 
-所有端点均支持 `?format=json` 输出 JSON（Accept: application/json 亦可）。
-响应头包含 `Access-Control-Allow-Origin: *`（网页跨子域请求需要）与 `Cache-Control: no-store`（IP 回显不能被缓存）。
-仅接受 GET/HEAD 请求，其他方法一律返回 405（`Allow: GET, HEAD`）。
-`test.` 端点的 `x-ip-preferred` 响应头仅在 IPv6 连接时输出（与 JSON 的 `ipv6Preferred` 同一规则：IPv4 连接无法判定『优先』，不输出该头）；`x-ip-family` 两种协议族均输出。
+更换域名时只需更新 DNS，无需修改函数。若控制台只能统一设置 IPv6，需保持 `4.` 的仅 IPv4 语义，可将它拆到独立项目。
 
-## 常见问题
+不使用 CLI 时，也可在控制台创建边缘函数，将 3 条触发规则分别绑定到三个子域，并读取 `request.eo.clientIp`。
 
-- **换域名？** 函数按 Host 自动识别子域名，只需改 DNS 记录，无需改代码。
-- **需要备案吗？** 本项目在『全球可用区（不含中国大陆）』，绑定自定义域名**无需 ICP 备案**；如将来改回含中国大陆区域则需备案。
-- **不想用 Makers CLI？** 也可在控制台创建边缘函数：3 条触发规则分别绑定三个子域，函数读取 `request.eo.clientIp`，逻辑与本项目一致。
+</details>
 
-## 文档体系
-
-- **[AGENTS.md](AGENTS.md)** —— 站立命令（每会话必读规则）；**[.agents/notes/](.agents/notes/README.md)** —— 决策记录（Agent Note，`npm run verify:notes` 机械校验）；**本文档** —— 部署手册，不承载决策史。
-- 规则：非平凡变更（行为、架构、契约、流程、测试策略、配置格式）必须同变更携带或更新 Agent Note；修改函数行为后同步更新测试断言与上方端点表。
-- **边界**：本文档只写「是什么、怎么用、怎么部署」；「为什么不提供 X」「曾经如何」等决策史与辩护性内容一律进 Agent Note，README 至多留指针链接（见[内容边界笔记](.agents/notes/implemented/process/2026-08-27-readme-content-boundary.md)）。
-
-## 参考文档
-
-- [EdgeOne CLI](https://cloud.tencent.com/document/product/1552/127423) · [Edge Functions](https://cloud.tencent.com/document/product/1552/127416) · [自定义域名](https://cloud.tencent.com/document/product/1552/127404) · [部署按钮](https://cloud.tencent.com/document/product/1552/127397)
+开发约定见 [AGENTS.md](AGENTS.md)。平台参考：[EdgeOne CLI](https://cloud.tencent.com/document/product/1552/127423) · [Edge Functions](https://cloud.tencent.com/document/product/1552/127416) · [自定义域名](https://cloud.tencent.com/document/product/1552/127404)。

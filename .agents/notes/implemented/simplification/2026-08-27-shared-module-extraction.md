@@ -26,12 +26,15 @@ Status: implemented
 ## Alternatives considered
 
 ### 继续双份内联 + consistency.mjs 兜底（原定案）
+
 零迁移风险，但持续支付同步维护成本，且共享逻辑始终无法被独立单元测试。原始理由（构建器不支持跨文件 import）已被 2026-08 调研证伪；按「正确性 > 稳定性」原则迁移。
 
 ### 仅导出部分共享函数，其余保留内联
+
 无意义——要么全部共享（根除重复），要么全部内联（维持现状）。混合方案同时承担两种代价，跳过。
 
 ### 保留 consistency.mjs 作为风格 lint
+
 共享模块提取后两文件不再有共享函数副本，consistency.mjs 的比对对象消失，保留无意义。跳过。
 
 ## Consequences

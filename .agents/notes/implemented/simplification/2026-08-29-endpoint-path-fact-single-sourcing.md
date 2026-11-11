@@ -29,18 +29,23 @@ fact 函数自包含（无传递依赖）；未知子域返回 null 方向保守
 ## Alternatives considered
 
 ### Why not switch 保留字面量 + 行为级测试钉？
+
 架构评审初版推荐：simulate 加一条「onRequest 在 fact 路径上返回 IP」的行为钉，switch 不动。落选：钉是门禁不是构造——「红 → 机械更新钉 → 全绿」恰是本候选要杀的陷阱本身。[页面脚本作用域定案](../architecture/2026-08-29-page-script-scope-and-browserscript.md)确立的标准是正确性 > 稳定性：漂移应在构造上不可能，而非被测试拦住后靠人判断修正方向。
 
 ### Why not 全路由映射（routeTarget(path) + primaryPath(target)）？
+
 别名一并单源、switch 改写为映射驱动，单源最彻底。落选：别名无法对页面漂移（页面不用它们），为它们引入第二层间接是零正确性收益的认知税；`/api/4` 等别名从路由表一眼可见变为藏进实现。回评条件：别名数量增长到路由表不可读。（别名已于 2026-10-10 随[删除臆想需求表面笔记](./2026-10-10-remove-imagined-need-surface.md)删除，该回评条件随之失效。）
 
 ### Why not 仅测试侧派生（不动生产代码）？
+
 ui-dom/simulate 全部改派生即可消测试副本。落选：grab 的 `'/' + sub` 字面量仍在，页面↔服务端一致性只靠测试纪律维持，fact 在生产代码里仍是两份。
 
 ### Why not hint 保持字面量、交给测试钉内容？
+
 hint 的 /4 /test 与回退 fact 是同一事实（回退路径必须服务端可用，否则回退本身是坏的），不是仅共享相似文本的不相关组件；派生成本一次拼接，收益是 hint 永真、少一份副本。
 
 ### Why not 常量形态（`SUBDOMAIN_PATHS` 映射表）？
+
 [renderUi interface 笔记](../architecture/2026-08-29-renderui-ui-module-interface.md)裁决「浏览器函数不可引用模块常量」——序列化后成自由引用，恰是沙箱陷阱所拦的泄漏类。函数形态是该裁决留出的正解缝隙。
 
 ## Consequences

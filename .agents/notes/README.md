@@ -34,14 +34,14 @@
 
 每篇笔记归属一个路径编码的分类，取自封闭集合（`scripts/verify-agent-notes.mjs` 拒绝其他目录）：
 
-| 分类 | 覆盖内容 |
-| --- | --- |
-| `feature` | 新的用户或模型可见能力。 |
-| `bug-fix` | 修复缺陷或收尾事后分析暴露的缺口。 |
-| `simplification` | 移除代码、行为或表面面积而不增加能力。 |
-| `architecture` | 关于**已发布源码**的结构决策——文件如何组织、运行时词汇是什么。 |
-| `process` | 代码**周边**的工具、策略或工作流——门禁、包管理、部署——而非运行时行为。 |
-| `testing` | 测试基础设施与策略。 |
+| 分类             | 覆盖内容                                                               |
+| ---------------- | ---------------------------------------------------------------------- |
+| `feature`        | 新的用户或模型可见能力。                                               |
+| `bug-fix`        | 修复缺陷或收尾事后分析暴露的缺口。                                     |
+| `simplification` | 移除代码、行为或表面面积而不增加能力。                                 |
+| `architecture`   | 关于**已发布源码**的结构决策——文件如何组织、运行时词汇是什么。         |
+| `process`        | 代码**周边**的工具、策略或工作流——门禁、包管理、部署——而非运行时行为。 |
+| `testing`        | 测试基础设施与策略。                                                   |
 
 `architecture` / `process` 的分界：**architecture** 关乎交付的源码；**process** 是围绕它的工具与流程。
 
@@ -100,9 +100,13 @@ Status: <状态>
 
 ```markdown
 ## Problem
+
 ## Decision
+
 …自有的技术章节…
+
 ## Alternatives considered
+
 ## Consequences
 ```
 
@@ -113,10 +117,15 @@ Status: <状态>
 
 ```markdown
 ## Problem
+
 ## Proposal
+
 …自有的技术章节…
+
 ## Alternatives considered
+
 ## Acceptance criteria
+
 ## Risks
 ```
 

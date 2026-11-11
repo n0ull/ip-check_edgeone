@@ -10,9 +10,9 @@ Status: implemented
 
 主流程固化到 ip-service-workflow 技能（SKILL.md 新增『变更主流程』节）与 AGENTS.md（一句话指针）：
 
-- **六步顺序**：定形（功能/架构级改动先 grilling 或架构评审）→ 实现（代码 + 测试断言 + Agent Note）→ 门禁（node --check + npm test）→ **/code-review 双轴审查（提交前）** → 提交（pre-commit 复检）→ 部署与线上验证。
+- **六步顺序**：定形（功能/架构级改动先 grilling 或架构评审）→ 实现（代码 + 测试断言 + Agent Note）→ 门禁（`npm run format:check` + node --check + npm test）→ **/code-review 双轴审查（提交前）** → 提交（pre-commit 先用 lint-staged 格式化暂存文件，再执行语法检查与测试）→ 部署与线上验证。
 - **审查豁免边界**：纯文档/注释级编辑可跳过审查（与 notes 契约的机械编辑豁免对齐）。
-- **双轨归一**：.agents/notes/ 是本仓库唯一决策/ADR 库；Matt 系技能（domain-modeling 等）的决策记录写 Agent Note，不创建 docs/adr/；该规则写入 docs/agents/domain.md 供技能消费。CONTEXT.md 术语表保持惰性创建。
+- **双轨归一**：.agents/notes/ 是本仓库唯一决策/ADR 库；Matt 系技能（domain-modeling 等）的决策记录写 Agent Note，不创建 docs/adr/；该规则写入 docs/agents/domain.md 供技能消费。CONTEXT.md 已存在，新增或调整术语时同步更新。
 - **审查通道**：普通子代理。子代理默认模型曾于 2026-08-26 失效（opencodezen / x-preview-f-free，环境层面），同日修复并经连通性冒烟验证；若再次失效，回退通道为 workflow 显式指定 provider/model（kimi-coding / kimi-for-coding）。
 
 ## Alternatives considered

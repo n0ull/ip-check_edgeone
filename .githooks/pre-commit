@@ -1,7 +1,8 @@
 #!/bin/sh
-# 提交前预检：边缘函数语法检查 + npm test 全量门禁（构成以 package.json 的 test script 为权威）
+# 提交前预检：lint-staged 格式化暂存文件 + 边缘函数语法检查 + npm test 全量门禁
 # 由 scripts/install-hooks.mjs（npm prepare）启用：git config core.hooksPath .githooks
 set -e
+npx --no-install lint-staged
 node --check edge-functions/index.js
 node --check "edge-functions/[[default]].js"
 node --check edge-functions/_shared.js

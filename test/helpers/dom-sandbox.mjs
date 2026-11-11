@@ -14,7 +14,9 @@ export function makeDom() {
     disabled: false,
     style: {},
     listeners: {},
-    addEventListener(type, fn) { this.listeners[type] = fn; },
+    addEventListener(type, fn) {
+      this.listeners[type] = fn;
+    },
   });
   const document = { getElementById: (id) => els[id] || (els[id] = makeEl(id)) };
   return { document, els };
@@ -30,19 +32,24 @@ intrinsics.console = console;
     全局经 Proxy 陷阱把守，解析顺序：测试提供的 mock → 白名单 → 其余一律抛错并点名
     （含模块级标识符泄漏与 typeof 探测）——泄漏类缺陷在测试期必现，而不是线上 ReferenceError。 */
 export function runScript(script, globals) {
-  const context = new Proxy({
-    setTimeout,
-    clearTimeout,
-    ...globals,
-  }, {
-    has() { return true; },
-    get(t, key) {
-      if (typeof key === 'symbol') return undefined;
-      if (Object.hasOwn(t, key)) return t[key];
-      if (key in intrinsics) return intrinsics[key];
-      throw new ReferenceError('浏览器脚本引用了未提供的全局: ' + String(key));
+  const context = new Proxy(
+    {
+      setTimeout,
+      clearTimeout,
+      ...globals,
     },
-  });
+    {
+      has() {
+        return true;
+      },
+      get(t, key) {
+        if (typeof key === 'symbol') return undefined;
+        if (Object.hasOwn(t, key)) return t[key];
+        if (key in intrinsics) return intrinsics[key];
+        throw new ReferenceError('浏览器脚本引用了未提供的全局: ' + String(key));
+      },
+    },
+  );
   vm.createContext(context);
   const result = vm.runInContext(script, context, { timeout: 5000 });
   return { context, result };
@@ -52,8 +59,13 @@ export function runScript(script, globals) {
 export function checker() {
   const state = { passed: 0, failed: 0 };
   const check = (name, cond, detail) => {
-    if (cond) { state.passed++; console.log('  ✔ ' + name); }
-    else { state.failed++; console.log('  ✘ ' + name + (detail ? ' — ' + detail : '')); }
+    if (cond) {
+      state.passed++;
+      console.log('  ✔ ' + name);
+    } else {
+      state.failed++;
+      console.log('  ✘ ' + name + (detail ? ' — ' + detail : ''));
+    }
   };
   const report = () => {
     console.log('\n结果: ' + state.passed + ' 通过, ' + state.failed + ' 失败');

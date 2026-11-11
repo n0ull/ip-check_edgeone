@@ -19,12 +19,15 @@ Status: implemented
 ## Alternatives considered
 
 ### renderUi 加模式参数（如 scriptOnly: true 返回纯脚本）
+
 布尔旗标是 shallow interface：调用方要懂内部模式，interface 复杂度随实现细节增长。独立成员 `uiScriptFor` 各自单一职责。放弃。
 
 ### 测试从渲染 HTML 抠 `<script>` 内容
+
 刮取式断言——[浏览器脚本即真实函数笔记](../simplification/2026-08-26-browser-js-as-real-functions.md)已明确退役的路径（模块内部值应成为测试面而非被正则切除）。放弃。
 
 ### 共享 IDS 常量统一元素 ID 词汇表
+
 浏览器侧闭不上圈（见 Decision 末条），只能造出「已统一」的错觉。按认知负荷原则：正确抽象闭不上圈时，重复比错误抽象便宜。放弃。
 
 ## Consequences
