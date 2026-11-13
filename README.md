@@ -89,7 +89,7 @@ edgeone makers dev
 npm run verify
 ```
 
-页面、DOM、WebRTC 与打包测试的当前策略见[公共 HTML 与状态化 WebRTC 测试门禁](.agents/notes/implemented/testing/2026-11-13-public-html-and-stateful-webrtc-tests.md)。
+`npm test` 只运行产品测试；`npm run verify` 还会检查格式、语法和 Agent Notes。
 
 需要自动修正格式时运行 `npm run format`。
 

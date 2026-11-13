@@ -1,24 +1,10 @@
 /**
- * EdgeOne Makers Edge Function — IP 查询服务（通配路径）
- *
- * 本文件匹配除 "/" 之外的所有路径（[[default]] 不匹配根路径，根路径由 index.js 处理）。
- * 提供路径式端点，便于本地调试（edgeone makers dev）与页面同源回退：
- *   /4        → 返回访问者 IPv4（纯文本）
- *   /test     → 返回本次连接实际使用的 IP（IPv6 即 IPv6 访问优先）
- *   /api/self → 返回本次请求的 IP 与协议族（JSON）
- *   /webrtc   → WebRTC 泄漏检查页（公网/局域网 IP 与泄漏判定，纯浏览器端）
- *
- * 共享工具函数（getClientIp / familyOf / methodGuard / handleV4 / handleTest 等）
- * 由 ./_shared.js 统一提供，本文件 import 所需符号，不再内联副本。
- *
- * 注意：curl 4.ip.<domain> / test.ip.<domain>（根路径）由 index.js 按 Host 分发；不再提供 6. 子域。
+ * 非根路径入口：/4、/test、/api/self 和 /webrtc。
+ * 根路径由 index.js 处理；共享实现位于 _shared.js。
  */
 
-// isIpv4 服务端虽不直接调用，但 webrtcScriptScope 的页面局部函数以其为自由标识符，
-// 靠 browserScript 从 shared 命名空间按名字注入：import 声明该依赖使 esbuild 在打包时
-// 保留原符号名（缺失时 esbuild 为避免捕获自由标识符会把共享符号改名，页面脚本断裂，
-// 2026-08-29 线上事故；打包门禁 test/bundle-gate.mjs 把守）。
-// run() 的出口 IP fetch 引用 subdomainPath，同受此约束——本行 import 不可删。
+// 页面脚本引用 isIpv4 和 subdomainPath；命名 import 防止 esbuild 改名后序列化缺少依赖。
+// test/bundle-gate.mjs 覆盖此约束。
 import {
   browserScript,
   getClientIp,
@@ -33,9 +19,7 @@ import {
 } from './_shared.js';
 import * as shared from './_shared.js';
 
-/* ——— /webrtc 页内嵌浏览器脚本（服务端不执行）：以下为浏览器端代码，以真实函数书写，———
-   ——— 全部嵌套在 webrtcScriptScope 作用域内：页面局部函数的闭包由词法作用域结构性保证（无手工清单），———
-   ——— 跨模块共享助手由 browserScript 从 shared 命名空间按名字自动拣选；语法由 node --check 直接把关。——— */
+/* 此作用域经 browserScript 序列化后在浏览器运行，不在服务端执行。 */
 function webrtcScriptScope() {
   function $(id) {
     return document.getElementById(id);
@@ -276,8 +260,7 @@ export async function onRequest(context) {
     /* ignore */
   }
 
-  // 页面侧路径以 case 标签消费端点路径 fact（subdomainPath，见 _shared.js）：grab 同源回退与
-  // 服务端路由共用同一实现，两侧漂移在构造上不可能
+  // 页面回退与服务端路由共用 subdomainPath。
   switch (path) {
     case subdomainPath('4'):
       return handleV4(request);

@@ -223,17 +223,17 @@ await section('index.js · Host 分发', async () => {
   );
 });
 
-// ---------- hostInfo：Host 解析直接表征（形状矩阵 + 公开子域互逆 round-trip）----------
-await section('hostInfo 形状矩阵', async () => {
+// ---------- hostInfo：Host 解析 ----------
+await section('hostInfo Host 解析', async () => {
   const h = (url) => indexMod.hostInfo(new Request(url));
   let r = h('https://4.ip.example.com/');
-  check('hostInfo 四标签现役形状：sub/base 提取', r.sub === '4' && r.base === 'ip.example.com');
+  check('hostInfo 提取 4. 子域和 base', r.sub === '4' && r.base === 'ip.example.com');
   r = h('https://test.ip.example.com/');
   check('hostInfo test. 提取', r.sub === 'test' && r.base === 'ip.example.com');
   r = h('https://ip.example.com/');
   check('hostInfo 根域：无 sub', r.sub === '' && r.base === 'ip.example.com');
   r = h('https://4.example.com/');
-  check('hostInfo 三标签域（替代部署形状）：sub 提取', r.sub === '4' && r.base === 'example.com');
+  check('hostInfo 支持三标签域', r.sub === '4' && r.base === 'example.com');
   r = h('https://foo.4.ip.example.com/');
   check(
     'hostInfo 非子域前缀不剥（base=整串，由同源回退兜底）',
@@ -281,8 +281,7 @@ await section('[[default]].js · 路径端点', async () => {
   } catch (_) {}
   check('/4 Accept: application/json 输出 JSON', !!j && j.ip === '8.8.8.8' && j.family === 'IPv4');
 
-  // 钉死三个已删别名的字面量（钉来源不钉副本的例外：别名已删除，fact 不再覆盖它们）；
-  // 单断言内循环保持断言计数稳定，失败时 detail 列出各别名实测状态码
+  // 已移除的别名必须继续返回 404。
   const aliasStatuses = [];
   for (const a of ['/api/4', '/api/v4', '/api/test']) {
     r = await call(catchAllMod, 'ip.example.com', a, { eo: eo4 });
@@ -357,7 +356,7 @@ await section('[[default]].js · 路径端点', async () => {
   );
 });
 
-// ---------- familyOf / verdictFor：措辞契约单点的纯函数断言 ----------
+// ---------- familyOf / verdictFor：纯函数 ----------
 await section('familyOf / verdictFor 纯函数', async () => {
   check('familyOf IPv4', sharedMod.familyOf('1.2.3.4') === 'IPv4');
   check('familyOf IPv6', sharedMod.familyOf('240e:390:abcd:1234::1') === 'IPv6');
@@ -379,11 +378,11 @@ await section('familyOf / verdictFor 纯函数', async () => {
     return a.length === e.length && a.every((token, i) => token === e[i]);
   };
   check(
-    'verdictFor IPv6（文案+语义 class tokens）',
+    'verdictFor IPv6（文案和样式类）',
     !!v6 && v6.text === 'IPv6 访问优先' && sameClasses(v6.cls, 'badge ipv6'),
   );
   check(
-    'verdictFor IPv4（文案+语义 class tokens）',
+    'verdictFor IPv4（文案和样式类）',
     !!v4 && v4.text === 'IPv4 连接' && sameClasses(v4.cls, 'badge ipv4'),
   );
   check(
@@ -392,8 +391,8 @@ await section('familyOf / verdictFor 纯函数', async () => {
   );
 });
 
-// ---------- subdomainPath：端点路径 fact（页面同源回退与路由 switch 的单一来源）----------
-await section('subdomainPath 端点路径 fact', async () => {
+// ---------- subdomainPath：路径映射 ----------
+await section('subdomainPath 路径映射', async () => {
   check('subdomainPath 4 → /4', sharedMod.subdomainPath('4') === '/4');
   check('subdomainPath test → /test', sharedMod.subdomainPath('test') === '/test');
   check(
@@ -402,7 +401,7 @@ await section('subdomainPath 端点路径 fact', async () => {
   );
 });
 
-// ---------- isIpv4：严格四段 0-255 判定（破坏性变更：256.x.x.x 等越界输入现返回 false）----------
+// ---------- isIpv4：严格 IPv4 判定 ----------
 await section('isIpv4 严格判定', async () => {
   check('isIpv4 合法 IPv4', sharedMod.isIpv4('1.2.3.4') === true);
   check('isIpv4 全 255', sharedMod.isIpv4('255.255.255.255') === true);

@@ -1,15 +1,6 @@
 /**
- * EdgeOne Makers Edge Function — 共享工具函数
- *
- * 本文件集中了 index.js 与 [[default]].js 共用的全部工具函数与端点处理器。
- * 两个入口文件各自 import 所需符号，不再内联副本——边缘构建器对每个入口独立执行
- * esbuild bundle: true（无 external），本地相对路径 import 在构建期被解析并内联，
- * 行为与原先双份内联等价，但实现唯一化，消除同步维护负担。
- *
- * 背景与决策依据见 .agents/notes/implemented/simplification/2026-08-27-shared-module-extraction.md
- * 与 .agents/notes/implemented/process/2026-08-27-edgeone-makers-import-support-investigation.md。
- *
- * 本文件不导出 onRequest，构建器的 isPagesFunction 会将其过滤，不会注册为路由。
+ * 两个入口共享的工具与端点处理器。
+ * 本文件不导出 onRequest，因此不会注册为函数路由。
  */
 
 /** IPv4 严格判定：四段十进制，每段 0-255，无前导垃圾字符。拒绝 256.1.1.1 等越界输入 */
@@ -121,17 +112,13 @@ export function methodGuard(request) {
   return null;
 }
 
-/** 子域路径 fact：「子域 X 的路径端点是 /X」的唯一来源。页面侧 grab 同源回退经 browserScript 按名拣选消费，
-    [[default]].js 路由 switch 以 case 标签结构性消费——两侧漂移在构造上不可能；404 hint 的子域段同源。
-    未知子域返回 null：服务端 case 永不匹配落 404；页面侧响应判非 IP、卡片不填充，方向保守
-    （生产不可达：grab 仅以 '4'/'test' 调用）。 */
+/** 页面回退、路由与 404 提示共用的子域路径映射；未知子域返回 null。 */
 export function subdomainPath(sub) {
   if (sub === '4') return '/4';
   if (sub === 'test') return '/test';
   return null;
 }
 
-/** 端点处理器自取客户端 IP（getClientIp 同模块直取）：调用方不透传 ip，「ip 来自同一 request」由构造保证 */
 export function handleV4(request) {
   const ip = getClientIp(request);
   if (!ip) return textResponse('无法获取客户端 IP 地址。\n', 400);
@@ -146,13 +133,12 @@ export function handleV4(request) {
   return textResponse(ip + '\n', 200, { 'x-ip-family': 'IPv4' });
 }
 
-/** 同 handleV4：自取客户端 IP，调用方不透传 */
 export function handleTest(request) {
   const ip = getClientIp(request);
   if (!ip) return textResponse('无法获取客户端 IP 地址。\n', 400);
   const family = familyOf(ip);
   if (wantsJson(request)) {
-    // 语义严谨：仅当本次连接确为 IPv6 时输出 ipv6Preferred；
+    // 仅当本次连接确为 IPv6 时输出 ipv6Preferred；
     // IPv4 连接无法判定"IPv6 是否存在/是否优先"，故不输出该字段
     const payload = { ip, family, service: 'edgeone-ip' };
     if (family === 'IPv6') payload.ipv6Preferred = true;
@@ -165,17 +151,9 @@ export function handleTest(request) {
 }
 
 /**
- * 页面脚本序列化器：把「页面脚本作用域」函数变成浏览器可执行的脚本文本。
- *
- * scope 是一个真实函数：页面局部函数全部嵌套声明在其体内，末行为胶水语句（如 init('__BASE__')）。
- * 局部函数闭包由词法作用域结构性保证——函数体文本本身就携带全部嵌套声明，不存在可漏登记的清单；
- * 跨模块共享助手从 shared 命名空间按名字（\b 词边界）自动拣选，含传递闭包
- * （init 引用 familyOf → familyOf 的源码引用 isIpv6 → isIpv6 一并前置）。
- *
- * 剥壳不变式：scope.toString() 的首个 '{' 为函数体起始、末个 '}' 为函数体结束。
- * 参数解构（签名含 '{'）会破坏该不变式，作用域函数不得使用解构参数；
- * 本地 node 直跑与 esbuild 重印（函数名保留、结构不变）均满足。误拣（名字出现在字符串/正则中）
- * 只会让页面多一个无害函数；非函数导出跳过不序列化，引用它的页面在测试期 ReferenceError——方向保守安全。
+ * 序列化页面作用域及其递归引用的共享函数。
+ * scope 不得使用解构参数：函数体由首个左花括号与末个右花括号界定。
+ * 非函数导出会被忽略。
  */
 export function browserScript(scope, shared) {
   const src = scope.toString();

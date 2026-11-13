@@ -1,22 +1,10 @@
 /**
- * EdgeOne Makers Edge Function — IP 查询服务（根路径 "/"）
- *
- * 路由规则：本文件仅匹配 "/"（根路径），按请求 Host 分发：
- *   ip.<domain>      → 返回查询网页（UI）
- *   4.ip.<domain>    → 直接返回访问者 IPv4（纯文本；站点关闭 IPv6 后仅 IPv4 可达）
- *   test.ip.<domain> → 返回本次连接实际使用的 IP：IPv6 即 IPv6 访问优先，且该地址即访问者的 IPv6
- *
- * 共享工具函数（getClientIp / familyOf / methodGuard / handleV4 / handleTest 等）
- * 由 ./_shared.js 统一提供，本文件 import 所需符号，不再内联副本。
- *
- * 其余路径由 [[default]].js 处理（/4 /test 等路径式端点）。
- * 注：不提供 6.ip.<domain>（平台无法强制仅 IPv6，与 test. 语义重复，兼容面已移除）。
+ * 根路径入口：按 Host 返回查询页、IPv4 或双栈结果。
+ * 其他路径由 [[default]].js 处理；共享实现位于 _shared.js。
  */
 
-// subdomainPath 服务端不直接调用，但 uiScriptScope 的 grab 以其为自由标识符，
-// 靠 browserScript 从 shared 命名空间按名字注入：import 声明该依赖使 esbuild 在打包时
-// 保留原符号名（缺失时 esbuild 为避免捕获自由标识符会把共享符号改名，页面脚本断裂，
-// 2026-08-29 线上事故；打包门禁 test/bundle-gate.mjs 把守）
+// 页面脚本引用 subdomainPath；命名 import 防止 esbuild 改名后序列化缺少依赖。
+// test/bundle-gate.mjs 覆盖此约束。
 import {
   browserScript,
   familyOf,
@@ -30,8 +18,7 @@ import {
 } from './_shared.js';
 import * as shared from './_shared.js';
 
-/** 子域分发表：Host 分发的唯一子域命名点——hostInfo 的成员判断与 onRequest 的处理器分发共用同一实现，
-    双份清单的双向漂移在构造上不可能。导出供测试从表键派生 round-trip（表加行即自动多一条断言）。 */
+/** hostInfo 与 onRequest 共用的 Host 分发表。 */
 export const SUBDOMAIN_HANDLERS = {
   4: handleV4,
   test: handleTest,
@@ -61,9 +48,7 @@ export function hostInfo(request) {
   };
 }
 
-/* ——— 主页内嵌浏览器脚本（服务端不执行）：以下为浏览器端代码，以真实函数书写，———
-   ——— 全部嵌套在 uiScriptScope 作用域内：页面局部函数的闭包由词法作用域结构性保证（无手工清单），———
-   ——— 跨模块共享助手由 browserScript 从 shared 命名空间按名字自动拣选；语法由 node --check 直接把关。——— */
+/* 此作用域经 browserScript 序列化后在浏览器运行，不在服务端执行。 */
 function uiScriptScope() {
   function setStatus(id, text, cls) {
     var el = document.getElementById(id);
@@ -183,8 +168,7 @@ function canPreconnectSubdomains(base) {
   return hostname !== 'edgeone.site' && !hostname.endsWith('.edgeone.site');
 }
 
-/** 主页脚本的 BASE 实例化（UI 模块 interface 成员）：测试与消费方经此取得与线上一致的可执行脚本，不复刻占位符替换机制。
- * 净化后字符集内 esc 为恒等，故本函数产物与 renderUi 输出中的脚本子串逐字一致。 */
+/** 返回替换 BASE 后的页面脚本；BASE 白名单与 renderUi 共用。 */
 export function uiScriptFor(base) {
   return UI_SCRIPT.split('__BASE__').join(sanitizeBase(base));
 }

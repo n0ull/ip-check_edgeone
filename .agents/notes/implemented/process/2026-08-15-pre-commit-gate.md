@@ -8,7 +8,7 @@ Status: implemented
 
 ## Decision
 
-仓库内置 `.githooks/pre-commit`（POSIX sh）：先执行 `npx --no-install lint-staged`，仅对暂存文件运行 Prettier 并重新暂存格式化结果，再运行 `npm run verify`；验证命令的组成以 `package.json` 的 `verify` script 为唯一权威，任一失败即阻断提交。`npm run format` 格式化全部维护文件，`npm run format:check` 只读检查；冻结的归档笔记、生成目录与第三方指南由 `.prettierignore` 排除。
+仓库内置 `.githooks/pre-commit`（POSIX sh）：先执行 `npx --no-install lint-staged`，仅对暂存文件运行 Prettier 并重新暂存格式化结果，再运行 `npm run verify`；验证命令的组成以 `package.json` 的 `verify` script 为唯一权威，任一失败即阻断提交。`npm test` 只运行产品测试，Agent Note 校验由 `verify` 在其后追加，提交门禁范围不变。`npm run format` 格式化全部维护文件，`npm run format:check` 只读检查；冻结的归档笔记、生成目录与第三方指南由 `.prettierignore` 排除。
 启用方式为 `git config core.hooksPath .githooks`，由 `scripts/install-hooks.mjs`（挂在 npm `prepare` 钩子）在 `npm install` 时自动执行；无 git 或非仓库环境（如 Makers 一键部署的构建环境）静默跳过、不阻断安装。手工启用命令记录在 README 的本地调试一节。
 
 ## Alternatives considered

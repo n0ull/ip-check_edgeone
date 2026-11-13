@@ -9,8 +9,8 @@
   "description": "EdgeOne Makers 边缘函数实现的 IP 查询服务：4.ip/test.ip 子域名 + 查询网页（IPv6 地址由双栈测试派生）",
   "scripts": {
     "dev": "edgeone makers dev",
-    "test": "node test/simulate.mjs && node test/ui-dom.mjs && node test/webrtc-dom.mjs && node test/bundle-gate.mjs && node scripts/verify-agent-notes.mjs",
-    "verify": "npm run format:check && node --check edge-functions/index.js && node --check \"edge-functions/[[default]].js\" && node --check edge-functions/_shared.js && npm test",
+    "test": "node test/simulate.mjs && node test/ui-dom.mjs && node test/webrtc-dom.mjs && node test/bundle-gate.mjs",
+    "verify": "npm run format:check && node --check edge-functions/index.js && node --check \"edge-functions/[[default]].js\" && node --check edge-functions/_shared.js && npm test && npm run verify:notes",
     "format": "prettier --write --ignore-unknown .",
     "format:check": "prettier --check --ignore-unknown .",
     "verify:notes": "node scripts/verify-agent-notes.mjs",
