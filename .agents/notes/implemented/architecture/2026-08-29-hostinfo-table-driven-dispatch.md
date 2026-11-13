@@ -10,8 +10,8 @@ YAGNI 前提：子域集合被平台约束冻结（三域名定案，见[平台�
 
 ## Decision
 
-- **分发表唯一化**：`SUBDOMAIN_HANDLERS = { '4': handleV4, 'test': handleTest }` 是 Host 分发的唯一子域命名点——hostInfo 成员判断与 onRequest 处理器分发共用同一实现（switch 消失），双向漂移在构造上不可能。成员判断用 `Object.prototype.hasOwnProperty.call`（防原型键 `'constructor'` 经 labels[0] 误命中；不用 ES2022 的 `Object.hasOwn`——边缘运行时支持未验证，不把全站分发押在未证内建上）。表导出，测试从表键派生 round-trip（表加行自动多一条断言）。
-- **hostInfo 导出 + 形状矩阵**：interface 即测试面。矩阵钉住：四标签现役形状、三标签域、`foo.4.ip.` 非子域前缀不剥、URL 路径端口剥离与自动小写，及对表全键的互逆 round-trip。
+- **分发表唯一化**：`SUBDOMAIN_HANDLERS = { '4': handleV4, 'test': handleTest }` 是 Host 分发的唯一子域命名点——hostInfo 成员判断与 onRequest 处理器分发共用同一实现（switch 消失），双向漂移在构造上不可能。成员判断用 `Object.prototype.hasOwnProperty.call`（防原型键 `'constructor'` 经 labels[0] 误命中；不用 ES2022 的 `Object.hasOwn`——边缘运行时支持未验证，不把全站分发押在未证内建上）。表仍导出。
+- **hostInfo 导出**：interface 即测试面；当前矩阵与测试 oracle 以[公共 HTML 与状态化 WebRTC 测试门禁](../testing/2026-11-13-public-html-and-stateful-webrtc-tests.md)为准。
 - **header 回退路径统一小写化**：URL 解析路径由 WHATWG URL 自动小写、header 路径原样——同一函数两条解析路径规则分裂；header 路径补 `toLowerCase()` 统一。该分支测试不可达（无法构造 URL 解析失败的 Request），为已知不可达边界，行为修正仅存在于防御路径。
 - 页面 init 的 `'4'`/`'test'` 字面量不动：子域集合冻结（平台约束），为冻结集合把子域清单函数化进页面属为不存在的需求付认知税。
 
@@ -35,6 +35,6 @@ grab 的两张卡片 label 语义不同（v4/test 各自独立调用），循环
 
 ## Consequences
 
-买到的：子域命名 2→1（表加行即完成分发接入）；hostInfo 从「经 onRequest 间接推断」变为直接测试面；互逆 round-trip 对每个表键自动成立；`foo.4.ip.` 形状等文档化意图行为获得测试载体；两条 hostname 解析路径大小写规则统一。
+买到的：子域命名 2→1（表加行即完成分发接入）；hostInfo 从「经 onRequest 间接推断」变为直接测试面；文档化 Host 形状和原型键边界的当前测试衔接见[测试门禁笔记](../testing/2026-11-13-public-html-and-stateful-webrtc-tests.md)；两条 hostname 解析路径大小写规则统一。
 
-付出的：index.js 导出面 +2（`SUBDOMAIN_HANDLERS`、`hostInfo`——对平台惰性，仅测试消费）；`hasOwnProperty.call` 较 `indexOf` 冗长（注释说明防原型键）；onRequest 分发从 switch 语句变查找+早返回（不熟悉表分发的读者需一次适应，但「哪些 host 被分发」的回答从两处收敛一处）。
+付出的：index.js 导出面 +2（`SUBDOMAIN_HANDLERS`、`hostInfo` 对平台惰性；后者由测试直接消费）；`hasOwnProperty.call` 较 `indexOf` 冗长（注释说明防原型键）；onRequest 分发从 switch 语句变查找+早返回（不熟悉表分发的读者需一次适应，但「哪些 host 被分发」的回答从两处收敛一处）。

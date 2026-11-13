@@ -2,22 +2,13 @@
  * 本地逻辑验证脚本（无需 EdgeOne 环境，Node 18+ 直接运行：npm test）
  * 模拟 EdgeOne 边缘运行时：构造 Request（可携带 request.eo），调用 onRequest(context) 并断言结果。
  */
-import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { makeDom, runScript } from './helpers/dom-sandbox.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, '..');
-
-// 校验待测文件存在（作为入口文件被 Makers 构建器识别）
-for (const f of ['index.js', '[[default]].js']) {
-  const p = path.join(root, 'edge-functions', f);
-  if (!readFileSync(p, 'utf8').includes('export async function onRequest')) {
-    console.error('✘ ' + f + ' 未导出 onRequest');
-    process.exit(1);
-  }
-}
 
 const indexMod = await import(pathToFileURL(path.join(root, 'edge-functions', 'index.js')).href);
 const catchAllMod = await import(
@@ -120,71 +111,84 @@ await section('index.js · Host 分发', async () => {
 
   // ip.<domain> → UI
   r = await call(indexMod, 'ip.example.com', '/', { eo: eo4 });
+  const ui = makeDom(r.body);
+  const uiVerdict = ui.els.verdict;
+  const uiFields = Array.from(ui.document.querySelectorAll('main dl dt')).map((el) =>
+    el.textContent.trim(),
+  );
   check(
     'ip. 返回 HTML UI',
     r.res.status === 200 &&
       (r.res.headers.get('content-type') || '').includes('text/html') &&
-      r.body.includes('IP 查询'),
+      ui.document.querySelector('h1')?.textContent.includes('IP 查询'),
     'ct=' + r.res.headers.get('content-type'),
   );
   check(
     'UI 极简结构（三字段，无本页连接行）',
-    r.body.includes('IPv4 地址') &&
-      r.body.includes('IPv6 地址') &&
-      r.body.includes('双栈测试') &&
-      !r.body.includes('本页连接'),
+    uiFields.length === 3 &&
+      ['IPv4 地址', 'IPv6 地址', '双栈测试'].every((label) =>
+        uiFields.some((text) => text.includes(label)),
+      ) &&
+      !uiFields.some((text) => text.includes('本页连接')),
   );
-  check('UI 去除装饰（无 emoji）', !r.body.includes('🌐'));
-  check('UI 注入 BASE 域名', r.body.includes('ip.example.com'));
+  const visibleText = ui.document.body.textContent;
   check(
-    'UI 服务端即时判定（IPv4 连接，非“优先”）',
-    r.body.includes('IPv4 连接') && !r.body.includes('IPv4 访问优先'),
+    'UI 注入 BASE 域名',
+    visibleText.includes('4.ip.example.com') && visibleText.includes('test.ip.example.com'),
   );
-  // id="hint" 存在性是承重断言：dom-sandbox 自动补建元素，ui-dom 无法发现模板缺元素——UI 页结构守卫（webrtc 页五 id 同款见 /webrtc 段）
-  check('UI 含提示条元素', r.body.includes('id=\"hint\"'));
+  const uiVerdictClasses = uiVerdict ? uiVerdict.className.split(/\s+/) : [];
+  check(
+    'UI 服务端即时判定（IPv4 连接徽章）',
+    !!uiVerdict &&
+      uiVerdict.textContent.trim() === 'IPv4 连接' &&
+      uiVerdictClasses.includes('badge') &&
+      uiVerdictClasses.includes('ipv4'),
+  );
+  check(
+    'UI 判定占位符均已替换',
+    !!uiVerdict &&
+      !uiVerdict.textContent.includes('__VERDICT__') &&
+      !uiVerdict.className.includes('__VERDICT_CLS__'),
+  );
+  check('UI 含提示条元素', !!ui.els.hint);
+  const announcer = ui.els.announcer;
   check(
     'UI 语义结构与结果播报区',
-    r.body.includes('<main>') &&
-      r.body.includes('<dl>') &&
-      r.body.includes('<footer class=\"foot\">') &&
-      r.body.includes('id=\"announcer\" role=\"status\" aria-atomic=\"true\"'),
+    !!ui.document.querySelector('main dl') &&
+      !!ui.document.querySelector('footer') &&
+      !!announcer &&
+      announcer.getAttribute('role') === 'status' &&
+      announcer.getAttribute('aria-atomic') === 'true',
   );
-  check('UI 接受系统文字缩放', r.body.includes('<meta name=\"text-scale\" content=\"scale\">'));
+  const textScale = ui.document.querySelector('meta[name="text-scale"]');
+  check('UI 接受系统文字缩放', !!textScale && textScale.getAttribute('content') === 'scale');
   check(
-    'UI 嵌入脚本值（renderUi 与 uiScriptFor 集成）',
-    r.body.includes(indexMod.uiScriptFor('ip.example.com')),
+    '主页含 WebRTC 检查入口',
+    Array.from(ui.document.querySelectorAll('a')).some((a) => a.getAttribute('href') === '/webrtc'),
   );
-  // 钉住净化白名单本身：若未来字符集扩入 esc 可转义字符，esc∘sanitize 将不再恒等，此断言当场红
-  check(
-    'uiScriptFor 净化恶意 base（白名单守卫）',
-    indexMod.uiScriptFor('ip.example.com/&<>"').includes("init('ip.example.com')"),
-  );
-  check(
-    'UI 判定措辞严谨（IPv4 连接/无法判定）',
-    r.body.includes('IPv4 连接') &&
-      r.body.includes('无法判定 IPv6 是否存在') &&
-      !r.body.includes('IPv4 访问优先'),
-  );
-  check('主页含 WebRTC 检查入口', r.body.includes('/webrtc'));
+  const preconnects = Array.from(ui.document.querySelectorAll('link[rel="preconnect"]'));
   check(
     '自定义域名预连接 4./test. 子域',
-    r.body.includes(
-      '<link rel="preconnect" href="https://4.ip.example.com" crossorigin="anonymous">',
-    ) &&
-      r.body.includes(
-        '<link rel="preconnect" href="https://test.ip.example.com" crossorigin="anonymous">',
-      ) &&
-      r.body.split('rel="preconnect"').length - 1 === 2,
+    preconnects.length === 2 &&
+      ['https://4.ip.example.com', 'https://test.ip.example.com'].every((href) =>
+        preconnects.some(
+          (link) =>
+            link.getAttribute('href') === href && link.getAttribute('crossorigin') === 'anonymous',
+        ),
+      ),
   );
   r = await call(indexMod, 'project.edgeone.site', '/', { eo: eo4 });
+  const defaultUi = makeDom(r.body);
   check(
     '默认域名不注入无效预连接',
-    !r.body.includes('rel="preconnect"') &&
-      !r.body.includes('https://4.project.edgeone.site') &&
-      !r.body.includes('https://test.project.edgeone.site'),
+    defaultUi.document.querySelectorAll('link[rel="preconnect"]').length === 0,
   );
   r = await call(indexMod, 'project.edgeone.site.', '/', { eo: eo4 });
-  check('默认域名根点形式不注入预连接', !r.body.includes('rel="preconnect"'));
+  const dottedDefaultUi = makeDom(r.body);
+  check(
+    '默认域名根点形式不注入预连接',
+    dottedDefaultUi.document.querySelectorAll('link[rel="preconnect"]').length === 0,
+  );
 
   // 无 eo 时回退 X-Forwarded-For
   r = await call(indexMod, '4.ip.example.com', '/', {
@@ -200,12 +204,16 @@ await section('index.js · Host 分发', async () => {
   r = await call(indexMod, '4.ip.example.com', '/', {});
   check('无 IP 信息时返回 400', r.res.status === 400);
 
-  // 生产环境（存在 eo 对象）：即使 clientIp 缺失，也忽略可伪造的 X-Forwarded-For
+  // 生产环境（存在 eo 对象）：clientIp 真正缺失时也忽略可伪造的 X-Forwarded-For
   r = await call(indexMod, '4.ip.example.com', '/', {
-    eo: { clientIp: '', geo: {} },
+    eo: { geo: {} },
     headers: { 'x-forwarded-for': '203.0.113.9' },
   });
-  check('生产环境忽略伪造代理头', r.res.status === 400, 'status=' + r.res.status);
+  check(
+    '生产环境忽略伪造代理头',
+    r.res.status === 400 && !r.body.includes('203.0.113.9'),
+    'status=' + r.res.status,
+  );
 
   // 方法门禁：非 GET/HEAD 一律 405 并带 Allow 头
   r = await call(indexMod, '4.ip.example.com', '/', { eo: eo4, method: 'POST' });
@@ -215,7 +223,7 @@ await section('index.js · Host 分发', async () => {
   );
 });
 
-// ---------- hostInfo：Host 解析直接表征（形状矩阵 + 分发表全键互逆 round-trip）----------
+// ---------- hostInfo：Host 解析直接表征（形状矩阵 + 公开子域互逆 round-trip）----------
 await section('hostInfo 形状矩阵', async () => {
   const h = (url) => indexMod.hostInfo(new Request(url));
   let r = h('https://4.ip.example.com/');
@@ -236,13 +244,16 @@ await section('hostInfo 形状矩阵', async () => {
   r = h('https://4.IP.Example.com/');
   check('hostInfo URL 路径自动小写', r.sub === '4' && r.base === 'ip.example.com');
 
-  // 互逆 round-trip：grab 以 https://sub.<base>/ 构造子域 URL，hostInfo 必然解析回 (sub, base)；
-  // 键从分发表派生——表加行即自动多一条 round-trip 断言
-  for (const sub of Object.keys(indexMod.SUBDOMAIN_HANDLERS)) {
-    r = h('https://' + sub + '.example.com/');
+  // 负例独立列出，不从生产分发表派生；未公开或继承属性名必须保留完整 base。
+  const negativeHosts = [
+    { hostname: '6.example.com', sub: '', base: '6.example.com' },
+    { hostname: 'constructor.example.com', sub: '', base: 'constructor.example.com' },
+  ];
+  for (const expected of negativeHosts) {
+    r = h('https://' + expected.hostname + '/');
     check(
-      'round-trip：https://' + sub + '.example.com/ → (' + sub + ', example.com)',
-      r.sub === sub && r.base === 'example.com',
+      '非公开 Host：' + expected.hostname + ' → (' + expected.sub + ', ' + expected.base + ')',
+      r.sub === expected.sub && r.base === expected.base,
     );
   }
 });
@@ -251,20 +262,16 @@ await section('hostInfo 形状矩阵', async () => {
 await section('[[default]].js · 路径端点', async () => {
   const eo4 = { clientIp: '8.8.8.8', geo: {} };
   const eo6 = { clientIp: '2001:db8::1', geo: {} };
-  // 页面侧路径从端点路径 fact 派生（钉来源不钉副本）：路由改名只动 fact 一处，断言自动跟随
-  const p4 = sharedMod.subdomainPath('4');
-  const pTest = sharedMod.subdomainPath('test');
-
-  let r = await call(catchAllMod, 'ip.example.com', p4, { eo: eo4 });
+  let r = await call(catchAllMod, 'ip.example.com', '/4', { eo: eo4 });
   check('/4 返回 IPv4', r.res.status === 200 && r.body.trim() === '8.8.8.8');
-  r = await call(catchAllMod, 'ip.example.com', p4 + '?format=json', { eo: eo4 });
+  r = await call(catchAllMod, 'ip.example.com', '/4?format=json', { eo: eo4 });
   let j = null;
   try {
     j = JSON.parse(r.body);
   } catch (_) {}
   check('/4?format=json 输出 JSON', !!j && j.ip === '8.8.8.8' && j.family === 'IPv4');
 
-  r = await call(catchAllMod, 'ip.example.com', p4, {
+  r = await call(catchAllMod, 'ip.example.com', '/4', {
     eo: eo4,
     headers: { accept: 'application/json' },
   });
@@ -287,13 +294,13 @@ await section('[[default]].js · 路径端点', async () => {
     aliasStatuses.join(' '),
   );
 
-  r = await call(catchAllMod, 'ip.example.com', p4, { eo: eo4, method: 'POST' });
+  r = await call(catchAllMod, 'ip.example.com', '/4', { eo: eo4, method: 'POST' });
   check(
     'POST /4 → 405 + Allow',
     r.res.status === 405 && (r.res.headers.get('allow') || '').includes('GET'),
   );
 
-  r = await call(catchAllMod, 'ip.example.com', pTest, { eo: eo6 });
+  r = await call(catchAllMod, 'ip.example.com', '/test', { eo: eo6 });
   check('/test 返回连接 IP', r.res.status === 200 && r.body.trim() === '2001:db8::1');
 
   r = await call(catchAllMod, 'ip.example.com', '/api/self', { eo: eo4 });
@@ -307,42 +314,45 @@ await section('[[default]].js · 路径端点', async () => {
   check('/favicon.ico → 204', r.res.status === 204);
 
   r = await call(catchAllMod, 'ip.example.com', '/webrtc', { eo: eo4 });
+  const webrtc = makeDom(r.body);
   check(
     '/webrtc 返回检查页 HTML',
     r.res.status === 200 &&
       (r.res.headers.get('content-type') || '').includes('text/html') &&
-      r.body.includes('WebRTC'),
+      webrtc.document.querySelector('h1')?.textContent.includes('WebRTC'),
   );
-  check('/webrtc 页面不含服务端 IP 注入（纯浏览器检测）', !r.body.includes('request.eo'));
-  check('/webrtc 嵌入脚本值（WEBRTC_SCRIPT）', r.body.includes(catchAllMod.WEBRTC_SCRIPT));
-  // 模板结构承重断言：dom-sandbox 自动补建缺失元素，webrtc-dom/bundle-gate 无法发现模板缺 id——
-  // 与 UI 页 id="hint" 同款守卫（钉来源：真实 onRequest 输出，非手抄模板）
+  check('/webrtc 页面不注入本次请求的客户端 IP（纯浏览器检测）', !r.body.includes(eo4.clientIp));
   check(
     '/webrtc 含五个承重元素 id（pub/loc/ext/run/verdict）',
-    ['pub', 'loc', 'ext', 'run', 'verdict'].every((id) => r.body.includes('id="' + id + '"')),
+    ['pub', 'loc', 'ext', 'run', 'verdict'].every((id) => !!webrtc.els[id]),
   );
+  const webrtcVerdict = webrtc.els.verdict;
   check(
     '/webrtc 语义结构与判定播报',
-    r.body.includes('<main>') &&
-      r.body.includes('<dl>') &&
-      r.body.includes('id="verdict" role="status" aria-atomic="true"'),
+    !!webrtc.document.querySelector('main dl') &&
+      !!webrtcVerdict &&
+      webrtcVerdict.getAttribute('role') === 'status' &&
+      webrtcVerdict.getAttribute('aria-atomic') === 'true',
   );
-  check('/webrtc 接受系统文字缩放', r.body.includes('<meta name="text-scale" content="scale">'));
-  const introStart = r.body.indexOf('<p class="sub">');
-  const introEnd = r.body.indexOf('</p>', introStart);
-  const intro = introStart >= 0 && introEnd > introStart ? r.body.slice(introStart, introEnd) : '';
+  const webrtcTextScale = webrtc.document.querySelector('meta[name="text-scale"]');
+  check(
+    '/webrtc 接受系统文字缩放',
+    !!webrtcTextScale && webrtcTextScale.getAttribute('content') === 'scale',
+  );
+  const intro = webrtc.document.querySelector('main p');
+  const introText = intro ? intro.textContent : '';
   check(
     '/webrtc 检测前披露第三方 STUN 与公网 IP 可见性',
-    intro.includes('不会发送至本站') &&
-      intro.includes('stun.miwifi.com') &&
-      intro.includes('该服务可看到你的公网 IP') &&
-      !r.body.includes('不会发送到服务器'),
+    introText.includes('不会发送至本站') &&
+      introText.includes('stun.miwifi.com') &&
+      introText.includes('该服务可看到你的公网 IP') &&
+      !introText.includes('不会发送到服务器'),
   );
 
   r = await call(catchAllMod, 'ip.example.com', '/nope', { eo: eo4 });
   check('未知路径 → 404 JSON', r.res.status === 404);
   check(
-    '404 hint 列出子域路径与 /api/self（用户可见契约，子域段由 fact 派生）',
+    '404 hint 列出子域路径与 /api/self（用户可见公开契约）',
     r.body.includes('可用端点: /4 /test /api/self'),
   );
 });
@@ -357,13 +367,24 @@ await section('familyOf / verdictFor 纯函数', async () => {
   );
   const v6 = sharedMod.verdictFor('IPv6');
   const v4 = sharedMod.verdictFor('IPv4');
+  const sameClasses = (actual, expected) => {
+    const tokens = (value) =>
+      String(value || '')
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean)
+        .sort();
+    const a = tokens(actual);
+    const e = tokens(expected);
+    return a.length === e.length && a.every((token, i) => token === e[i]);
+  };
   check(
-    'verdictFor IPv6（文案+完整 className）',
-    !!v6 && v6.text === 'IPv6 访问优先' && v6.cls === 'badge ipv6',
+    'verdictFor IPv6（文案+语义 class tokens）',
+    !!v6 && v6.text === 'IPv6 访问优先' && sameClasses(v6.cls, 'badge ipv6'),
   );
   check(
-    'verdictFor IPv4（文案+完整 className）',
-    !!v4 && v4.text === 'IPv4 连接' && v4.cls === 'badge ipv4',
+    'verdictFor IPv4（文案+语义 class tokens）',
+    !!v4 && v4.text === 'IPv4 连接' && sameClasses(v4.cls, 'badge ipv4'),
   );
   check(
     'verdictFor 未知 → null（第三态留调用点）',
@@ -378,14 +399,6 @@ await section('subdomainPath 端点路径 fact', async () => {
   check(
     'subdomainPath 未知子域 → null（服务端 case 永不匹配落 404，方向保守）',
     sharedMod.subdomainPath('6') === null && sharedMod.subdomainPath('') === null,
-  );
-  check(
-    'UI_SCRIPT 含 subdomainPath（grab 同源回退引用，browserScript 拣选）',
-    indexMod.UI_SCRIPT.includes('function subdomainPath'),
-  );
-  check(
-    'WEBRTC_SCRIPT 含 subdomainPath（run 出口 IP fetch 引用，browserScript 拣选）',
-    catchAllMod.WEBRTC_SCRIPT.includes('function subdomainPath'),
   );
 });
 
@@ -404,31 +417,32 @@ await section('isIpv4 严格判定', async () => {
   check('isIpv4 IPv6 → false', sharedMod.isIpv4('240e:390:abcd:1234::1') === false);
 });
 
-// ---------- browserScript：页面脚本作用域序列化器（剥壳不变式 + 共享拣选传递闭包）----------
+// ---------- browserScript：页面脚本作用域序列化器（可执行行为 + 语法有效性）----------
 await section('browserScript 序列化器', async () => {
-  // 剥壳不变式：首个 { 至末个 } 为函数体；字符串里的花括号不影响切片
   function demoScope() {
     function helper(x) {
       return '}\n{' + x;
     }
-    var re = /[*+?]/;
-    helper(re);
-    // 注释提及未引用名字 notFn：验证误拣方向与非函数守卫
-    go();
+    go(helper('ok'));
   }
   const out = sharedMod.browserScript(demoScope, {
-    go: function go() {
-      return 1;
+    go: function go(value) {
+      capture(value);
     },
   });
-  check('剥壳：不含包装函数签名', out.indexOf('demoScope') === -1);
+  let captured = null;
+  runScript(out, {
+    capture(value) {
+      captured = value;
+    },
+  });
   check(
-    '剥壳：嵌套声明与胶水保留',
-    out.includes('function helper') && out.trim().endsWith('go();'),
+    '嵌套助手、共享 go 与胶水语句可执行（含花括号字符串）',
+    captured === '}\n{ok',
+    'captured=' + JSON.stringify(captured),
   );
-  check('剥壳：字符串中的花括号转义原样保留（源码文本层面）', out.includes("'}\\n{'"));
   check(
-    '剥壳产物语法有效（括号平衡，new Function 编译通过）',
+    '剥壳产物语法有效（new Function 编译通过）',
     (() => {
       try {
         new Function(out);
@@ -437,43 +451,6 @@ await section('browserScript 序列化器', async () => {
         return false;
       }
     })(),
-  );
-  check('共享拣选：被引用者入选（go）', out.includes('function go'));
-  const out2 = sharedMod.browserScript(demoScope, {
-    go: function go() {
-      return 1;
-    },
-    notFn: 42,
-  });
-  check('非函数导出跳过不序列化（注释提及亦不进页面）', !out2.includes('42'));
-
-  // 真实产物：UI_SCRIPT / WEBRTC_SCRIPT 的闭包完整性与未引用者排除
-  check('UI_SCRIPT 含 verdictFor（init 引用）', indexMod.UI_SCRIPT.includes('function verdictFor'));
-  check(
-    'UI_SCRIPT 含 isIpv6（init→familyOf→isIpv6 传递闭包）',
-    indexMod.UI_SCRIPT.includes('function isIpv6'),
-  );
-  check(
-    'UI_SCRIPT 不含未引用助手（getClientIp/handleV4 不入选）',
-    !indexMod.UI_SCRIPT.includes('function getClientIp') &&
-      !indexMod.UI_SCRIPT.includes('function handleV4'),
-  );
-  check(
-    'WEBRTC_SCRIPT 含 isIpv4（isPublicIp/extractIp 引用）',
-    catchAllMod.WEBRTC_SCRIPT.includes('function isIpv4'),
-  );
-  check(
-    'WEBRTC_SCRIPT 含 familyOf（run 的 family 对齐引用，browserScript 拣选）',
-    catchAllMod.WEBRTC_SCRIPT.includes('function familyOf'),
-  );
-  check(
-    'WEBRTC_SCRIPT 不含未引用助手（getClientIp 不入选）',
-    !catchAllMod.WEBRTC_SCRIPT.includes('function getClientIp'),
-  );
-  check('脚本以胶水语句收尾（UI）', indexMod.UI_SCRIPT.trim().endsWith("init('__BASE__');"));
-  check(
-    '脚本以胶水语句收尾（WEBRTC）',
-    catchAllMod.WEBRTC_SCRIPT.trim().endsWith("addEventListener('click', run);"),
   );
 });
 

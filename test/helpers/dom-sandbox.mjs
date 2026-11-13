@@ -1,25 +1,42 @@
 /**
- * DOM/vm 沙箱共享助手：供 ui-dom.mjs 与 webrtc-dom.mjs 复用。
- * 浏览器脚本已是真实函数序列化出的值（UI_SCRIPT / WEBRTC_SCRIPT），测试直接消费值，不再从 HTML 正则切除。
+ * DOM/vm 沙箱共享助手：供 simulate/ui-dom/webrtc-dom/bundle-gate 复用。
+ * 页面经 linkedom 解析真实 onRequest HTML，脚本从解析后的唯一 script 元素取得。
  */
 import vm from 'node:vm';
+import { parseHTML } from 'linkedom';
 
-/** 最小 DOM mock：getElementById 自动建元素；元素支持 textContent/className/disabled/style/addEventListener */
-export function makeDom() {
+export function requestWithIp(url, ip) {
+  const req = new Request(url);
+  Object.defineProperty(req, 'eo', { value: { clientIp: ip, geo: {} }, enumerable: true });
+  return req;
+}
+
+export const hasClasses = (el, ...names) => names.every((name) => el.classList.contains(name));
+
+/** 从真实 onRequest HTML 构建 DOM：保留初始占位符，未知 id 与浏览器一样返回 null。 */
+export function makeDom(html) {
+  const { window, document } = parseHTML(html);
   const els = {};
-  const makeEl = (id) => ({
-    id,
-    textContent: '',
-    className: '',
-    disabled: false,
-    style: {},
-    listeners: {},
-    addEventListener(type, fn) {
-      this.listeners[type] = fn;
-    },
-  });
-  const document = { getElementById: (id) => els[id] || (els[id] = makeEl(id)) };
-  return { document, els };
+  for (const el of document.querySelectorAll('[id]')) els[el.id] = el;
+  const scripts = document.querySelectorAll('script');
+  if (scripts.length !== 1) throw new Error('页面应包含且仅包含一个内联脚本');
+  return { window, document, els, script: scripts[0].textContent };
+}
+
+/** 执行真实页面内嵌脚本；路由保留 HTTP 状态，未登记 URL 视为网络失败。 */
+export async function runUiPage(html, routes) {
+  const calls = [];
+  const { document, els, script } = makeDom(html);
+  const fetch = async (url) => {
+    const u = String(url);
+    calls.push(u);
+    const route = routes[u];
+    if (!route) throw new Error('network fail: ' + u);
+    return new Response(route.body, { status: route.status ?? 200 });
+  };
+  const { result } = runScript(script, { document, fetch });
+  await result;
+  return { els, calls };
 }
 
 /** 「页面无配置即可引用」白名单：一个空 vm 沙箱的全局对象只含纯 JS 语言内建

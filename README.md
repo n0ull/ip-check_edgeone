@@ -86,16 +86,14 @@ edgeone makers dev
 提交前运行：
 
 ```bash
-npm run format:check
-node --check edge-functions/index.js
-node --check "edge-functions/[[default]].js"
-node --check edge-functions/_shared.js
-npm test
+npm run verify
 ```
+
+页面、DOM、WebRTC 与打包测试的当前策略见[公共 HTML 与状态化 WebRTC 测试门禁](.agents/notes/implemented/testing/2026-11-13-public-html-and-stateful-webrtc-tests.md)。
 
 需要自动修正格式时运行 `npm run format`。
 
-`npm install` 会启用仓库内的 pre-commit：先格式化暂存文件，再执行语法检查和测试。
+`npm install` 会启用仓库内的 pre-commit：先格式化暂存文件，再执行 `npm run verify`。
 
 主要目录：
 

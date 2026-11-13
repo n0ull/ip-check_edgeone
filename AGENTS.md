@@ -18,8 +18,8 @@
 
 - 环境要求 Node.js 18.12+，首次运行 `npm install`。
 - 非平凡变更必须更新相关测试、[README.md](README.md) 和 Agent Note；Agent Note 格式见 [.agents/notes/README.md](.agents/notes/README.md)，通过 `npm run verify:notes` 校验。
-- 验证依次执行 `npm run format:check`、三个函数文件的 `node --check` 和 `npm test`。测试构成以 `package.json` 为准。
-- pre-commit 先用 Prettier 格式化暂存文件，再执行语法检查与测试；钩子由 `npm install` 启用。
+- 验证执行 `npm run verify`；命令组成与测试构成以 `package.json` 为准。
+- pre-commit 先用 Prettier 格式化暂存文件，再执行 `npm run verify`；钩子由 `npm install` 启用。
 - 提交前进行 Standards + Spec 双轴审查，纯文档编辑豁免。[工作流](.agents/skills/ip-service-workflow/SKILL.md)
 
 ## 维护文档
