@@ -11,7 +11,7 @@ Status: implemented
 网页（`edge-functions/index.js` 内联渲染）采用『**子域优先 + 同源回退**』抓取策略：
 
 - JS 先请求 `https://4.<BASE>/` 与 `https://test.<BASE>/`（`BASE` 由页面 Host 推导，服务端注入）；
-- 子域抓取失败（DNS 未配置、证书未签发等）时，回退到同源路径端点 `/4`、`/test`（同源携带令牌 Cookie，默认域名下可用）；回退路径事实由 `_shared.js` 的 `subdomainPath` 单源提供，与服务端路由 switch 共用同一实现（见[端点路径事实单源化笔记](../simplification/2026-08-29-endpoint-path-fact-single-sourcing.md)）；
+- 子域抓取失败（DNS 未配置、证书未签发等）时，回退到同源路径端点 `/4`、`/test`（同源携带令牌 Cookie，默认域名下可用）；回退路径事实由 `_shared.js` 的 `subdomainPath` 与服务端路由共享；
 - 回退发生时显示提示条（`.hint`），说明需绑定自定义域名后才能获取精确结果；
 - IPv6 卡片由双栈测试结果**派生**：`test.` 返回 IPv6 即显示该地址，IPv4 则显示『当前连接为 IPv4，未获取到 IPv6』；
 - 判定徽章服务端先行注入（本次连接的协议族），JS 加载完成后以 `test.` 结果校准；
@@ -32,4 +32,4 @@ Status: implemented
 ## Consequences
 
 网页在默认域名、未配 DNS、已绑自定义域名三种状态下都可用：前两者展示同源回退结果并提示，后者展示精确的 IPv4/双栈判定。
-代价是网页依赖 JS 抓取（无 JS 时仅显示静态结构、徽章与服务端注入的判定，IP 值需 JS 填充），以及 `BASE` 推导限定入口为 `ip.<域名>`（从其他前缀打开时子域拼接错误，由同源回退兜底；该行为已由 hostInfo 形状矩阵钉住，见[Host 分发表笔记](../architecture/2026-08-29-hostinfo-table-driven-dispatch.md)）。
+代价是网页依赖 JS 抓取（无 JS 时仅显示静态结构、徽章与服务端注入的判定，IP 值需 JS 填充），以及 `BASE` 推导限定入口为 `ip.<域名>`（从其他前缀打开时子域拼接错误，由同源回退兜底）。

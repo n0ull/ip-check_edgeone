@@ -1,28 +1,28 @@
 /**
- * 轻量版 Agent Note 校验门。用法：node scripts/verify-agent-notes.mjs（或 npm run verify:notes）
+ * ADR 格式与文档相对链接校验门。用法：node scripts/verify-agent-notes.mjs（或 npm run verify:notes）
  * 校验项：
- *   1. 生命周期/分类目录属于封闭集合（proposed|implemented|rejected|archived × 6 类）；
- *   2. 笔记文件名符合 yyyy-mm-dd-topic-title.md；
- *   3. 头部块：# Agent Note: <标题> + Status: <状态>，状态与所在目录一致；
- *   4. ## Problem 与 ## Alternatives considered 必选；
- *   5. implemented 必须含 ## Decision、## Consequences，禁止提案期章节；
- *   6. proposed 必须含 ## Proposal、## Acceptance criteria、## Risks；
- *   7. archived 必须含 Archived: 行（Status: implemented 之后）。
+ *   1. .agents/notes/ 下仅允许 implemented/{architecture,feature,process}/yyyy-mm-dd-topic.md；
+ *   2. 头部块：前 3 行内含 # Agent Note: <标题> 与 Status: implemented；
+ *   3. 必选章节：## Problem、## Decision、## Alternatives considered、## Consequences；
+ *   4. 禁止提案期章节：## Proposal、## Plan、## Migration plan、## Acceptance criteria；
+ *   5. 仓库内全部 Markdown 文档的相对链接指向存在的文件。
  */
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const notesDir = path.join(root, '.agents', 'notes');
-const LIFECYCLES = ['proposed', 'implemented', 'rejected', 'archived'];
-const CLASSES = ['architecture', 'feature', 'bug-fix', 'simplification', 'process', 'testing'];
-const IMPLEMENTED_BANNED = [
-  '## Proposal',
-  '## Plan',
-  '## Migration plan',
-  '## Acceptance criteria',
+const CLASSES = ['architecture', 'feature', 'process'];
+const REQUIRED_SECTIONS = [
+  '## Problem',
+  '## Decision',
+  '## Alternatives considered',
+  '## Consequences',
 ];
+const BANNED_SECTIONS = ['## Proposal', '## Plan', '## Migration plan', '## Acceptance criteria'];
+const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', '.edgeone', '.tef_dist']);
+const LINK_RE = /\[[^\]]*\]\(([^)]+)\)/g;
 
 let failures = 0;
 const fail = (rel, msg) => {
@@ -31,104 +31,76 @@ const fail = (rel, msg) => {
 };
 const ok = (rel) => console.log('✔ ' + rel);
 
-function walk(dir, rel, cb) {
+function walkMarkdown(dir, rel, onFile) {
+  if (!existsSync(dir)) return;
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const p = path.join(dir, entry.name);
-    const r = rel ? rel + '/' + entry.name : entry.name;
-    if (entry.isDirectory()) walk(p, r, cb);
-    else if (entry.isFile() && entry.name.endsWith('.md')) cb(p, r);
+    if (entry.isDirectory()) {
+      if (SKIP_DIRS.has(entry.name)) continue;
+      walkMarkdown(path.join(dir, entry.name), rel ? rel + '/' + entry.name : entry.name, onFile);
+    } else if (entry.isFile() && entry.name.endsWith('.md')) {
+      onFile(path.join(dir, entry.name), rel ? rel + '/' + entry.name : entry.name);
+    }
   }
 }
 
-// AGENTS.md / CLAUDE.md / README.md 是规则文件，跳过；.gitkeep 跳过
-const skip = (name) => /^(AGENTS|CLAUDE|README)(\..+)?\.md$/.test(name) || name === '.gitkeep';
-
-walk(notesDir, '', (p, rel) => {
+function checkAdr(filePath, rel) {
   const parts = rel.split('/');
-  if (skip(parts[parts.length - 1])) return;
-  if (parts.length !== 3) {
-    fail(rel, '路径层级不符 {lifecycle}/{class}/yyyy-mm-dd-topic.md');
+  if (parts.length !== 3 || parts[0] !== 'implemented' || !CLASSES.includes(parts[1])) {
+    fail(rel, '路径不符合 implemented/{architecture,feature,process}/yyyy-mm-dd-topic.md');
     return;
   }
-  const [life, cls, file] = parts;
-  if (!LIFECYCLES.includes(life)) {
-    fail(rel, '未知生命周期目录: ' + life);
+  if (!/^\d{4}-\d{2}-\d{2}-.+\.md$/.test(parts[2])) {
+    fail(rel, '文件名不符合 yyyy-mm-dd-topic.md');
     return;
   }
-  if (!CLASSES.includes(cls)) {
-    fail(rel, '未知分类目录: ' + cls);
-    return;
-  }
-  if (!/^\d{4}-\d{2}-\d{2}-.+\.md$/.test(file)) {
-    fail(rel, '文件名不符合 yyyy-mm-dd-topic-title.md');
-    return;
-  }
-  const text = readFileSync(p, 'utf8');
-  const lines = text.split(/\r?\n/);
-  // 头部块：前 3 行内应有 # Agent Note: 与 Status:
-  const head = lines.slice(0, 3);
-  const h1 = head.find((l) => l.startsWith('# Agent Note: '));
-  const st = head.find((l) => l.startsWith('Status: '));
-  if (!h1) {
+
+  const text = readFileSync(filePath, 'utf8');
+  const head = text.split(/\r?\n/).slice(0, 3);
+  if (!head.some((l) => l.startsWith('# Agent Note: '))) {
     fail(rel, '缺少 # Agent Note: 头');
     return;
   }
-  if (!st) {
-    fail(rel, '缺少 Status: 行');
+  if (!head.includes('Status: implemented')) {
+    fail(rel, '缺少 Status: implemented 行');
     return;
   }
-  const status = st.slice(8);
-  if (life === 'implemented' && status !== 'implemented')
-    fail(rel, 'Status 与目录不符: 期望 implemented');
-  if (life === 'proposed' && status !== 'proposed') fail(rel, 'Status 与目录不符: 期望 proposed');
-  if (life === 'rejected' && !status.startsWith('rejected'))
-    fail(rel, 'Status 与目录不符: 期望 rejected — <原因>');
-  if (life === 'archived' && status !== 'implemented')
-    fail(rel, '归档笔记 Status 必须为 implemented');
-  if (!text.includes('## Problem')) {
-    fail(rel, '缺少 ## Problem');
-    return;
-  }
-  if (!text.includes('## Alternatives considered')) {
-    fail(rel, '缺少 ## Alternatives considered');
-    return;
-  }
-  if (life === 'implemented' || life === 'archived') {
-    if (!text.includes('## Decision')) {
-      fail(rel, '缺少 ## Decision');
-      return;
-    }
-    if (!text.includes('## Consequences')) {
-      fail(rel, '缺少 ## Consequences');
-      return;
-    }
-    for (const b of IMPLEMENTED_BANNED) {
-      if (text.includes(b)) {
-        fail(rel, 'implemented 禁止提案期章节: ' + b);
-        return;
-      }
-    }
-  }
-  if (life === 'proposed') {
-    if (!text.includes('## Proposal')) {
-      fail(rel, '缺少 ## Proposal');
-      return;
-    }
-    if (!text.includes('## Acceptance criteria')) {
-      fail(rel, '缺少 ## Acceptance criteria');
-      return;
-    }
-    if (!text.includes('## Risks')) {
-      fail(rel, '缺少 ## Risks');
+  for (const section of REQUIRED_SECTIONS) {
+    if (!text.includes(section)) {
+      fail(rel, '缺少 ' + section);
       return;
     }
   }
-  if (life === 'archived') {
-    if (!/^Archived: \d{4}-\d{2}-\d{2}$/m.test(text))
-      fail(rel, '归档笔记缺少 Archived: YYYY-MM-DD 行');
+  for (const banned of BANNED_SECTIONS) {
+    if (text.includes(banned)) {
+      fail(rel, '禁止提案期章节: ' + banned);
+      return;
+    }
   }
-  ok(rel);
-});
+  ok('.agents/notes/' + rel);
+}
 
-console.log(failures === 0 ? '\nAgent Note 校验通过。' : '\n' + failures + ' 处失败。');
+function checkRelativeLinks(filePath, rel) {
+  const text = readFileSync(filePath, 'utf8');
+  // 跳过 fenced code blocks，避免示例代码中的括号被误判为链接
+  const withoutCode = text.replace(/```[\s\S]*?```/g, '');
+  let broken = 0;
+
+  for (const match of withoutCode.matchAll(LINK_RE)) {
+    const rawTarget = match[1].trim().split(/\s+/)[0];
+    if (/^(https?:|mailto:|#)/i.test(rawTarget)) continue;
+    const targetPath = rawTarget.split('#')[0];
+    if (!targetPath) continue;
+    const resolved = path.resolve(path.dirname(filePath), targetPath);
+    if (!existsSync(resolved)) {
+      fail(rel, '断链: ' + rawTarget);
+      broken++;
+    }
+  }
+  if (broken === 0) ok('links: ' + rel);
+}
+
+walkMarkdown(notesDir, '', checkAdr);
+walkMarkdown(root, '', checkRelativeLinks);
+
+console.log(failures === 0 ? '\nADR 与文档链接校验通过。' : '\n' + failures + ' 处失败。');
 process.exit(failures === 0 ? 0 : 1);

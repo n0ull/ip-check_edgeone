@@ -36,9 +36,9 @@ IPv6 地址一律由双栈连接结果**派生**：`test.` 在 IPv6 连接下返
 ## Alternatives considered
 
 - **DNS 记录按协议族拆分**（`4.` 用 A 记录、`6.` 用 AAAA 记录，仿 4.ipw.cn/6.ipw.cn）——平台只提供 CNAME，无法实施；且 AAAA 直填 EdgeOne 任播地址属于非官方做法，弃用。
-- **保留 `6.ip.<域名>` 作为尽力而为的 IPv6 查询**——它只是 `test.` 的子集（双栈下返回连接 IP），无法保证 IPv6 语义，与 `test.` 重复；移除后功能由 `test.` 完全覆盖，且域名绑定从 4 个减到 3 个。代码中的 `case '6'` 与 `/6` 路径端点兼容面后亦全量删除，见[移除 6. 兼容面笔记](../simplification/2026-08-26-remove-v6-compat-surface.md)。
+- **保留 `6.ip.<域名>` 作为尽力而为的 IPv6 查询**——它只是 `test.` 的子集（双栈下返回连接 IP），无法保证 IPv6 语义，与 `test.` 重复；移除后功能由 `test.` 完全覆盖，且域名绑定从 4 个减到 3 个。代码中的 `case '6'` 与 `/6` 路径端点兼容面亦已全量删除。
 - **全部使用路径端点**（`ip.<域名>/4` 等，不建子域）——违背原始需求（`curl 4.ip.<域名>`、`curl test.ip.<域名>`），弃用；路径端点仅作为本地调试与回退兜底存在。
-- **把 `4.` 拆到第二个 Makers 项目**（项目级关 IPv6）——仅在控制台缺少按域名独立 IPv6 开关时作为兜底方案记录在案（见[部署与域名笔记](2026-08-14-deployment-area-and-domain-management.md)），不作为默认设计。
+- **把 `4.` 拆到第二个 Makers 项目**（项目级关 IPv6）——仅在控制台缺少按域名独立 IPv6 开关时作为兜底方案记录在案（见[部署与域名笔记](../process/2026-08-14-deployment-area-and-domain-management.md)），不作为默认设计。
 
 ## Consequences
 

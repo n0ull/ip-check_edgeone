@@ -4,7 +4,6 @@ dist/
 .tef_dist/
 *.log
 
-# 冻结的历史决策与第三方指南不随格式化改写
-.agents/notes/archived/
+# 第三方指南不随格式化改写
 .agents/skills/modern-web-guidance/
 skills-lock.json

@@ -4,7 +4,7 @@ Status: implemented
 
 ## Problem
 
-仓库曾内置两个 GitHub Actions 工作流（`deploy.yml` push 部署生产、`preview.yml` PR 部署预览，见原 [CI/CD 笔记](../../archived/process/2026-08-14-github-actions-cicd.md)），但项目 `ip-check` 的 Provider 为 Github（经一键部署按钮以仓库为源创建），**CLI 直传被平台拒绝**：`Project ip-check exists but has Provider 'Github'`。Actions 历史运行全部失败，每次 push 产生失败噪音；真实生产部署一直由 Makers 控制台 Git 集成承担（push main → 平台侧构建发布，2026-08-27 经用户控制台确认）。
+仓库曾内置两个 GitHub Actions 工作流（`deploy.yml` push 部署生产、`preview.yml` PR 部署预览），但项目 `ip-check` 的 Provider 为 Github（经一键部署按钮以仓库为源创建），**CLI 直传被平台拒绝**：`Project ip-check exists but has Provider 'Github'`。Actions 历史运行全部失败，每次 push 产生失败噪音；真实生产部署一直由 Makers 控制台 Git 集成承担（push main → 平台侧构建发布，2026-08-27 经用户控制台确认）。
 
 ## Decision
 
