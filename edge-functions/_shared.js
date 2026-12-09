@@ -18,8 +18,20 @@ export function isIpv4(ip) {
   });
 }
 
+/** IPv6 合法性判定：全字符为十六进制/冒号/点（兼容 IPv4-mapped），含 :: 压缩或段数 ≥4，长度上限 64。 */
 export function isIpv6(ip) {
-  return typeof ip === 'string' && ip.indexOf(':') !== -1;
+  return (
+    typeof ip === 'string' &&
+    ip.length <= 64 &&
+    ip.indexOf(':') !== -1 &&
+    /^[0-9a-f:.]+$/i.test(ip) &&
+    (ip.indexOf('::') !== -1 || ip.split(':').length >= 4)
+  );
+}
+
+/** 合法 IPv4 或 IPv6 判定（服务端代理头、前端响应校验与 ICE 提取共用单一实现）。 */
+export function isIp(ip) {
+  return isIpv4(ip) || isIpv6(ip);
 }
 
 /** 协议族判定：'IPv6' | 'IPv4'；空/非法输入返回 null——第三态语义留调用点：/api/self 补 'unknown'；
@@ -63,7 +75,7 @@ export function getClientIp(request) {
     const v = h.get(name);
     if (!v) continue;
     const first = String(v).split(',')[0].trim();
-    if (isIpv4(first) || isIpv6(first)) return first;
+    if (isIp(first)) return first;
   }
   return '';
 }
@@ -176,4 +188,40 @@ export function browserScript(scope, shared) {
     if (!grew) break;
   }
   return emitted.join('\n') + '\n' + body.trim() + '\n';
+}
+
+/** 两页共用的基础页面壳与暗色主题样式（单一来源，消除两入口模板重复）。 */
+export function renderHtmlPage({ title, headExtra, maxWidth, pageCss, body, script }) {
+  const rows = [
+    '<!doctype html>',
+    '<html lang="zh-CN">',
+    '<head>',
+    '<meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    '<meta name="text-scale" content="scale">',
+  ];
+  if (headExtra) rows.push(headExtra);
+  rows.push(
+    '<title>' + title + '</title>',
+    '<style>',
+    '*{margin:0;padding:0;box-sizing:border-box}',
+    'body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:#0f1420;color:#e8edf7;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px}',
+    '.wrap{width:100%;max-width:' + maxWidth + '}',
+    'header{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 12px;margin-bottom:6px}',
+    'h1{font-size:1.25rem;font-weight:600}',
+    '.lbl{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:2px 8px;font-size:.8125rem;color:#8fa0bd;margin-bottom:6px}',
+    '.ip{font-family:"SFMono-Regular",Consolas,"Liberation Mono",monospace}',
+    ...pageCss,
+    '</style>',
+    '</head>',
+    '<body>',
+    '<div class="wrap">',
+    ...body,
+    '</div>',
+    '<script>',
+    script,
+    '</script>',
+    '</body></html>',
+  );
+  return rows.join('\n');
 }

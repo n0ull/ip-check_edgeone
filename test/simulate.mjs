@@ -321,6 +321,7 @@ await section('[[default]].js · 路径端点', async () => {
     '/webrtc 接受系统文字缩放',
     !!webrtcTextScale && webrtcTextScale.getAttribute('content') === 'scale',
   );
+  check('/webrtc 整页无残留模板占位符', !/__[A-Z_]+__/.test(r.body));
   check(
     '/webrtc 检测前披露本地计算边界与第三方 STUN 可见性',
     webrtcVisible.includes('不会发送至本站') &&
@@ -381,8 +382,8 @@ await section('subdomainPath 路径映射', async () => {
   );
 });
 
-// ---------- isIpv4：严格 IPv4 判定 ----------
-await section('isIpv4 严格判定', async () => {
+// ---------- isIpv4 / isIpv6 / isIp：IP 判定 ----------
+await section('isIpv4 / isIpv6 / isIp 判定', async () => {
   check('isIpv4 合法 IPv4', sharedMod.isIpv4('1.2.3.4') === true);
   check('isIpv4 全 255', sharedMod.isIpv4('255.255.255.255') === true);
   check('isIpv4 全 0', sharedMod.isIpv4('0.0.0.0') === true);
@@ -394,6 +395,26 @@ await section('isIpv4 严格判定', async () => {
   check('isIpv4 空串 → false', sharedMod.isIpv4('') === false);
   check('isIpv4 null → false', sharedMod.isIpv4(null) === false);
   check('isIpv4 IPv6 → false', sharedMod.isIpv4('240e:390:abcd:1234::1') === false);
+  check(
+    'isIpv6 接受合法 IPv6（压缩/完整/IPv4-mapped）',
+    sharedMod.isIpv6('240e:390:abcd:1234::1') === true &&
+      sharedMod.isIpv6('2001:0db8:85a3:0000:0000:8a2e:0370:7334') === true &&
+      sharedMod.isIpv6('::ffff:192.0.2.1') === true,
+  );
+  check(
+    'isIpv6 拒绝非 IPv6 含冒号串（candidate/短 token/HTML/超长）',
+    sharedMod.isIpv6('candidate:1') === false &&
+      sharedMod.isIpv6('fe:80') === false &&
+      sharedMod.isIpv6('<html>:err</html>') === false &&
+      sharedMod.isIpv6('a'.repeat(65) + '::1') === false,
+  );
+  check(
+    'isIp 统一覆盖 IPv4 与 IPv6 并拒绝非法文本',
+    sharedMod.isIp('1.2.3.4') === true &&
+      sharedMod.isIp('2001:db8::1') === true &&
+      sharedMod.isIp('256.1.1.1') === false &&
+      sharedMod.isIp('a1b2c3.local') === false,
+  );
 });
 
 // ---------- browserScript：页面脚本作用域序列化器 ----------

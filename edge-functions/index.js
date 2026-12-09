@@ -3,29 +3,31 @@
  * 其他路径由 [[default]].js 处理；共享实现位于 _shared.js。
  */
 
-// 页面脚本引用 subdomainPath；命名 import 防止 esbuild 改名后序列化缺少依赖。
+// 页面脚本引用 isIp、familyOf、verdictFor、subdomainPath；命名 import 防止 esbuild 改名后序列化缺少依赖。
 // test/bundle-gate.mjs 覆盖此约束。
 import {
   browserScript,
   familyOf,
   getClientIp,
+  isIp,
   methodGuard,
   handleV4,
   handleTest,
   baseHeaders,
+  renderHtmlPage,
   verdictFor,
   subdomainPath,
 } from './_shared.js';
 import * as shared from './_shared.js';
 
 /** hostInfo 与 onRequest 共用的 Host 分发表。 */
-export const SUBDOMAIN_HANDLERS = {
+const SUBDOMAIN_HANDLERS = {
   4: handleV4,
   test: handleTest,
 };
 
 /** Host 解析：request.url 的 hostname（URL 解析自动小写、自动剥端口）。
-    解析失败 hostname 落空串 → sub/base 均空，落查询网页分支，页面卡片经 grab 同源回退兜底。
+    解析失败 hostname 落空串 → sub/base 均空，落查询网页分支，页面卡片经 probe 同源回退兜底。
     首标签命中分发表才提取 sub；未命中时 base 为整 hostname（如 foo.4.ip.<域名>），由同源回退兜底。 */
 export function hostInfo(request) {
   let hostname = '';
@@ -56,68 +58,72 @@ function uiScriptScope() {
     el.className = 'status ' + (cls || '');
   }
 
-  function showHint() {
-    var h = document.getElementById('hint');
-    if (h) h.style.display = 'block';
-  }
-
-  function looksLikeIp(t) {
-    return (
-      t && t.length <= 64 && !/[一-龥]/.test(t) && (t.indexOf('.') !== -1 || t.indexOf(':') !== -1)
-    );
-  }
-
   // 端点出错时返回中文错误体（如 v4 端点的『当前通过 IPv6 连接…』）：据此区分『服务可达但拒绝』与『请求失败』
   function isServerErrorText(t) {
     return !!t && /[一-龥]/.test(t);
   }
 
-  async function grab(base, sub, label) {
-    var text = null;
-    var viaFallback = false;
+  async function probe(base, sub) {
     try {
       var res = await fetch('https://' + sub + '.' + base + '/', { cache: 'no-store' });
       var t = (await res.text()).trim();
-      if (res.ok && looksLikeIp(t)) text = t;
+      if (res.ok && isIp(t)) return { ip: t, viaFallback: false, error: null };
     } catch (e) {
       /* 子域不可达（未绑定自定义域名 / DNS 未配置），走同源回退 */
     }
-    if (!text) {
-      try {
-        var res2 = await fetch(subdomainPath(sub), { cache: 'no-store' });
-        var t2 = (await res2.text()).trim();
-        if (res2.ok && looksLikeIp(t2)) {
-          text = t2;
-          viaFallback = true;
-        } else if (isServerErrorText(t2)) {
-          var reason = t2.split('，')[0] || '不可用';
-          setStatus(label + '-status', reason, 'err');
-          return null;
-        }
-      } catch (e2) {
-        /* ignore */
+    try {
+      var res2 = await fetch(subdomainPath(sub), { cache: 'no-store' });
+      var t2 = (await res2.text()).trim();
+      if (res2.ok && isIp(t2)) return { ip: t2, viaFallback: true, error: null };
+      if (isServerErrorText(t2)) {
+        return { ip: null, viaFallback: false, error: t2.split('，')[0] || '不可用' };
       }
+    } catch (e2) {
+      /* ignore */
     }
-    if (!text) {
-      setStatus(label + '-status', '请求失败', 'err');
-      return null;
-    }
-    document.getElementById(label).textContent = text;
-    setStatus(
-      label + '-status',
-      viaFallback ? 'OK（同源回退）' : 'OK',
-      viaFallback ? 'warn' : 'ok',
-    );
-    if (viaFallback) showHint();
-    return text;
+    return { ip: null, viaFallback: false, error: '请求失败' };
   }
 
-  async function init(base) {
-    var results = await Promise.all([grab(base, '4', 'v4'), grab(base, 'test', 'test')]);
-    var verdict = document.getElementById('verdict');
-    var testIp = results[1];
-    var f = testIp ? familyOf(testIp) : null;
+  function setProbeStatus(id, result) {
+    if (result.ip) {
+      setStatus(
+        id,
+        result.viaFallback ? 'OK（同源回退）' : 'OK',
+        result.viaFallback ? 'warn' : 'ok',
+      );
+    } else {
+      setStatus(id, result.error || '请求失败', 'err');
+    }
+  }
+
+  /** 集中视图渲染：由 { v4, test } 一次派生全部卡片、徽章、提示条与屏幕阅读器播报，消除多处覆写。 */
+  function render(state) {
+    var v4 = state.v4;
+    var test = state.test;
+    var f = test.ip ? familyOf(test.ip) : null;
     var v = f ? verdictFor(f) : null;
+
+    if (v4.ip) document.getElementById('v4').textContent = v4.ip;
+    setProbeStatus('v4-status', v4);
+
+    if (test.ip) document.getElementById('test').textContent = test.ip;
+    if (f === 'IPv4') {
+      setStatus('test-status', '本次连接为 IPv4，无法判定 IPv6 是否存在', 'warn');
+    } else {
+      setProbeStatus('test-status', test);
+    }
+
+    // IPv6 卡片：由双栈测试结果派生（IPv6 连接时 test 返回的地址即你的 IPv6）
+    if (f === 'IPv6') {
+      document.getElementById('v6').textContent = test.ip;
+      setStatus('v6-status', 'OK', 'ok');
+    } else if (f) {
+      setStatus('v6-status', '当前连接为 IPv4，未获取到 IPv6', 'err');
+    } else {
+      setStatus('v6-status', '不可用', 'err');
+    }
+
+    var verdict = document.getElementById('verdict');
     if (v) {
       verdict.textContent = v.text;
       verdict.className = v.cls;
@@ -125,36 +131,33 @@ function uiScriptScope() {
       verdict.textContent = '无法判定';
       verdict.className = 'badge unknown';
     }
-    if (f === 'IPv4') {
-      setStatus('test-status', '本次连接为 IPv4，无法判定 IPv6 是否存在', 'warn');
-    }
-    // IPv6 卡片：由双栈测试结果派生（IPv6 连接时 test 返回的地址即你的 IPv6）
-    if (f === 'IPv6') {
-      document.getElementById('v6').textContent = testIp;
-      setStatus('v6-status', 'OK', 'ok');
-    } else if (f) {
-      setStatus('v6-status', '当前连接为 IPv4，未获取到 IPv6', 'err');
-    } else {
-      setStatus('v6-status', '不可用', 'err');
-    }
+
+    var hint = document.getElementById('hint');
+    if (hint && (v4.viaFallback || test.viaFallback)) hint.style.display = 'block';
+
     // 三个字段更新完成后一次播报；加载过程不逐项打断屏幕阅读器
     document.getElementById('announcer').textContent =
       '查询完成。IPv4：' +
-      (results[0] || '未获取到') +
+      (v4.ip || '未获取到') +
       '；IPv6：' +
-      (f === 'IPv6' ? testIp : '未获取到') +
+      (f === 'IPv6' ? test.ip : '未获取到') +
       '；判定：' +
       (v ? v.text : '无法判定') +
       '。';
   }
 
+  async function init(base) {
+    var results = await Promise.all([probe(base, '4'), probe(base, 'test')]);
+    render({ v4: results[0], test: results[1] });
+  }
+
   init('__BASE__');
 }
 
-/** 主页脚本值：uiScriptScope 作用域经 browserScript 序列化（局部闭包由词法作用域保证，共享助手自动拣选）；__BASE__ 占位符由 uiScriptFor/renderUi 在实例化时替换 */
-export const UI_SCRIPT = browserScript(uiScriptScope, shared);
+/** 主页脚本值：uiScriptScope 经 browserScript 序列化；__BASE__ 占位符由 renderUi 在请求时替换。 */
+const UI_SCRIPT = browserScript(uiScriptScope, shared);
 
-/** BASE 白名单净化：仅保留域名字符集——base 实例化的唯一实现，renderUi 与 uiScriptFor 共用 */
+/** BASE 白名单净化：仅保留域名字符集。 */
 function sanitizeBase(base) {
   return String(base).replace(/[^a-zA-Z0-9.-]/g, '');
 }
@@ -168,103 +171,52 @@ function canPreconnectSubdomains(base) {
   return hostname !== 'edgeone.site' && !hostname.endsWith('.edgeone.site');
 }
 
-/** 返回替换 BASE 后的页面脚本；BASE 白名单与 renderUi 共用。 */
-export function uiScriptFor(base) {
-  return UI_SCRIPT.split('__BASE__').join(sanitizeBase(base));
-}
-
-/** 查询网页模板：仅 __VERDICT_CLS__/__VERDICT__/__PRECONNECT__/__BASE__ 四处占位符，模块加载时构建一次，请求时只做替换 */
-const UI_TEMPLATE = (() => {
-  const rows = [];
-  rows.push('<!doctype html>');
-  rows.push('<html lang="zh-CN">');
-  rows.push('<head>');
-  rows.push('<meta charset="utf-8">');
-  rows.push('<meta name="viewport" content="width=device-width, initial-scale=1">');
-  rows.push('<meta name="text-scale" content="scale">');
-  rows.push('__PRECONNECT__');
-  rows.push('<title>IP 查询 - EdgeOne Makers</title>');
-  rows.push('<style>');
-  rows.push('*{margin:0;padding:0;box-sizing:border-box}');
-  rows.push(
-    'body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;background:#0f1420;color:#e8edf7;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px}',
-  );
-  rows.push('.wrap{width:100%;max-width:520px}');
-  rows.push(
-    'header{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 12px;margin-bottom:6px}',
-  );
-  rows.push('h1{font-size:1.25rem;font-weight:600}');
-  rows.push('.sub{color:#8fa0bd;font-size:.8125rem;margin-bottom:26px}');
-  rows.push('.field{margin-bottom:22px}');
-  rows.push('.field:last-of-type{margin-bottom:30px}');
-  rows.push(
-    '.lbl{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:baseline;gap:2px 8px;font-size:.8125rem;color:#8fa0bd;margin-bottom:6px}',
-  );
-  rows.push(
-    '.ip{font-family:"SFMono-Regular",Consolas,"Liberation Mono",monospace;font-size:1.375rem;word-break:break-all;line-height:1.45}',
-  );
-  rows.push('.status{font-size:.75rem;color:#8fa0bd}');
-  rows.push('.ok{color:#4ade80}.err{color:#f87171}.warn{color:#fbbf24}');
-  rows.push(
+/** 查询网页模板：仅 __VERDICT_CLS__/__VERDICT__/__PRECONNECT__/__BASE__ 四处占位符，模块加载时构建一次。 */
+const UI_TEMPLATE = renderHtmlPage({
+  title: 'IP 查询 - EdgeOne Makers',
+  headExtra: '__PRECONNECT__',
+  maxWidth: '520px',
+  pageCss: [
+    '.sub{color:#8fa0bd;font-size:.8125rem;margin-bottom:26px}',
+    '.field{margin-bottom:22px}',
+    '.field:last-of-type{margin-bottom:30px}',
+    '.ip{font-size:1.375rem;word-break:break-all;line-height:1.45}',
+    '.status{font-size:.75rem;color:#8fa0bd}',
+    '.ok{color:#4ade80}.err{color:#f87171}.warn{color:#fbbf24}',
     '.badge{display:inline-block;padding:2px 10px;border-radius:999px;font-size:.78125rem;font-weight:600}',
-  );
-  rows.push('.badge.ipv6{background:rgba(74,222,128,.15);color:#4ade80}');
-  rows.push('.badge.ipv4{background:rgba(96,165,250,.15);color:#60a5fa}');
-  rows.push('.badge.unknown{background:rgba(251,191,36,.12);color:#fbbf24}');
-  rows.push(
+    '.badge.ipv6{background:rgba(74,222,128,.15);color:#4ade80}',
+    '.badge.ipv4{background:rgba(96,165,250,.15);color:#60a5fa}',
+    '.badge.unknown{background:rgba(251,191,36,.12);color:#fbbf24}',
     '.curl{background:#0d1220;border:1px solid #26324a;border-radius:8px;padding:12px 14px;font-family:Consolas,Menlo,monospace;font-size:.78125rem;line-height:1.9;color:#9fb2d1;overflow-x:auto}',
-  );
-  rows.push('.curl b{color:#c9d6f0;font-weight:600}');
-  rows.push(
+    '.curl b{color:#c9d6f0;font-weight:600}',
     '.hint{display:none;margin-top:14px;padding:10px 12px;border-radius:8px;background:rgba(251,191,36,.08);border:1px solid rgba(251,191,36,.25);color:#fbbf24;font-size:.78125rem;line-height:1.7}',
-  );
-  rows.push(
     '.visually-hidden{position:absolute;clip-path:inset(50%);overflow:hidden;width:1px;height:1px;margin:-1px;padding:0;border:0;white-space:nowrap}',
-  );
-  rows.push('.foot{margin-top:18px;font-size:.75rem;color:#8fa0bd;text-align:center}');
-  rows.push(
+    '.foot{margin-top:18px;font-size:.75rem;color:#8fa0bd;text-align:center}',
     '.foot a{display:inline-flex;align-items:center;min-block-size:24px;min-inline-size:24px;color:#7aa5ff;text-decoration:none}',
-  );
-  rows.push('@media (pointer:coarse){.foot a{min-block-size:44px;min-inline-size:44px}}');
-  rows.push('@media (max-width:32.5em){.ip{font-size:1.0625rem}}');
-  rows.push('</style>');
-  rows.push('</head>');
-  rows.push('<body>');
-  rows.push('<div class="wrap">');
-  rows.push(
+    '@media (pointer:coarse){.foot a{min-block-size:44px;min-inline-size:44px}}',
+    '@media (max-width:32.5em){.ip{font-size:1.0625rem}}',
+  ],
+  body: [
     '<header><h1>IP 查询</h1><span id="verdict" class="__VERDICT_CLS__">__VERDICT__</span></header>',
-  );
-  rows.push('<main>');
-  rows.push('<p class="sub">返回你的公网 IP 地址，不含属地、ASN 信息</p>');
-  rows.push('<dl>');
-  rows.push(
+    '<main>',
+    '<p class="sub">返回你的公网 IP 地址，不含属地、ASN 信息</p>',
+    '<dl>',
     '<div class="field"><dt class="lbl"><span>IPv4 地址</span><span class="status" id="v4-status">加载中…</span></dt><dd class="ip" id="v4">—</dd></div>',
-  );
-  rows.push(
     '<div class="field"><dt class="lbl"><span>IPv6 地址</span><span class="status" id="v6-status">加载中…</span></dt><dd class="ip" id="v6">—</dd></div>',
-  );
-  rows.push(
     '<div class="field"><dt class="lbl"><span>双栈测试</span><span class="status" id="test-status">加载中…</span></dt><dd class="ip" id="test">—</dd></div>',
-  );
-  rows.push('</dl>');
-  rows.push('<div class="curl">');
-  rows.push('  # 命令行用法<br>');
-  rows.push('  curl <b>4.__BASE__</b> → 返回你的 IPv4<br>');
-  rows.push('  curl <b>test.__BASE__</b> → 返回本次连接 IP（IPv6 即 IPv6 访问优先）');
-  rows.push('  </div>');
-  rows.push(
+    '</dl>',
+    '<div class="curl">',
+    '  # 命令行用法<br>',
+    '  curl <b>4.__BASE__</b> → 返回你的 IPv4<br>',
+    '  curl <b>test.__BASE__</b> → 返回本次连接 IP（IPv6 即 IPv6 访问优先）',
+    '  </div>',
     '<div class="hint" id="hint">提示：当前为同源回退结果（未绑定自定义域名）。绑定自定义域名（全 CNAME，4. 站点关闭 IPv6 访问）后，4. 必返 IPv4，test. 返回本次连接 IP。</div>',
-  );
-  rows.push('<p class="visually-hidden" id="announcer" role="status" aria-atomic="true"></p>');
-  rows.push('</main>');
-  rows.push('<footer class="foot"><a href="/webrtc">WebRTC 检查</a> · Powered by EdgeOne</footer>');
-  rows.push('</div>');
-  rows.push('<script>');
-  rows.push(UI_SCRIPT);
-  rows.push('</script>');
-  rows.push('</body></html>');
-  return rows.join('\n');
-})();
+    '<p class="visually-hidden" id="announcer" role="status" aria-atomic="true"></p>',
+    '</main>',
+    '<footer class="foot"><a href="/webrtc">WebRTC 检查</a> · Powered by EdgeOne</footer>',
+  ],
+  script: UI_SCRIPT,
+});
 
 function renderUi(family, base) {
   let html = UI_TEMPLATE;
