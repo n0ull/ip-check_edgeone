@@ -68,12 +68,25 @@ await section('index.js · Host 分发', async () => {
   check('4. 响应头 CORS', r.res.headers.get('access-control-allow-origin') === '*');
   check('4. 响应头 no-store', (r.res.headers.get('cache-control') || '').includes('no-store'));
 
-  // 4.ip.<domain> + IPv6 连接 → 400 提示
+  // 4.ip.<domain> + IPv6 连接 → 400 提示（纯文本与 JSON 内容协商）
   r = await call(indexMod, '4.ip.example.com', '/', { eo: eo6 });
   check(
     '4. IPv6 连接时返回 400 与提示',
     r.res.status === 400 && r.body.includes('IPv4'),
     'body=' + JSON.stringify(r.body.slice(0, 60)),
+  );
+  r = await call(indexMod, '4.ip.example.com', '/?format=json', { eo: eo6 });
+  let errJson = null;
+  try {
+    errJson = JSON.parse(r.body);
+  } catch (_) {}
+  check(
+    '4. IPv6 连接 ?format=json → 400 结构化 JSON（IPV6_ON_V4_ENDPOINT）',
+    r.res.status === 400 &&
+      (r.res.headers.get('content-type') || '').includes('application/json') &&
+      !!errJson &&
+      errJson.code === 'IPV6_ON_V4_ENDPOINT' &&
+      typeof errJson.error === 'string',
   );
 
   // test.ip.<domain> → 连接 IP（IPv6 ⇒ IPv6 优先）
@@ -185,9 +198,20 @@ await section('index.js · Host 分发', async () => {
     'body=' + JSON.stringify(r.body),
   );
 
-  // 无任何 IP 信息
+  // 无任何 IP 信息（纯文本与 JSON）
   r = await call(indexMod, '4.ip.example.com', '/', {});
   check('无 IP 信息时返回 400', r.res.status === 400);
+  r = await call(indexMod, 'test.ip.example.com', '/', {
+    headers: { accept: 'application/json' },
+  });
+  let noIpJson = null;
+  try {
+    noIpJson = JSON.parse(r.body);
+  } catch (_) {}
+  check(
+    '无 IP 信息 Accept: application/json → 400 结构化 JSON（NO_CLIENT_IP）',
+    r.res.status === 400 && !!noIpJson && noIpJson.code === 'NO_CLIENT_IP',
+  );
 
   // 生产环境（存在 eo 对象）：clientIp 真正缺失时也忽略可伪造的 X-Forwarded-For
   r = await call(indexMod, '4.ip.example.com', '/', {
@@ -208,6 +232,20 @@ await section('index.js · Host 分发', async () => {
   check(
     'POST 4. 根路径 → 405 + Allow: GET, HEAD',
     r.res.status === 405 && allow.includes('GET') && allow.includes('HEAD'),
+  );
+  r = await call(indexMod, '4.ip.example.com', '/?format=json', { eo: eo4, method: 'POST' });
+  let methodJson = null;
+  try {
+    methodJson = JSON.parse(r.body);
+  } catch (_) {}
+  const allowJson = r.res.headers.get('allow') || '';
+  check(
+    'POST ?format=json → 405 结构化 JSON（METHOD_NOT_ALLOWED）+ Allow',
+    r.res.status === 405 &&
+      allowJson.includes('GET') &&
+      allowJson.includes('HEAD') &&
+      !!methodJson &&
+      methodJson.code === 'METHOD_NOT_ALLOWED',
   );
 });
 
@@ -329,20 +367,43 @@ await section('[[default]].js · 路径端点', async () => {
       webrtcVisible.includes('公网 IP'),
   );
 
+  // 子域路径隔离：4. / test. 仅开放根路径与 /favicon.ico，非根路径一律 404
+  const subLeaks = [
+    ['4.ip.example.com', '/webrtc'],
+    ['4.ip.example.com', '/test'],
+    ['test.ip.example.com', '/4'],
+    ['test.ip.example.com', '/api/self'],
+  ];
+  const subResults = [];
+  for (const [host, p] of subLeaks) {
+    const sr = await call(catchAllMod, host, p, { eo: eo4 });
+    let sj = null;
+    try {
+      sj = JSON.parse(sr.body);
+    } catch (_) {}
+    subResults.push(sr.res.status === 404 && !!sj && sj.code === 'NOT_FOUND');
+  }
+  check('子域路径隔离：4./test. 访问非根路径 → 404 NOT_FOUND', subResults.every(Boolean));
+  r = await call(catchAllMod, '4.ip.example.com', '/favicon.ico', { eo: eo4 });
+  check('子域 /favicon.ico 仍返回 204', r.res.status === 204);
+
   r = await call(catchAllMod, 'ip.example.com', '/nope', { eo: eo4 });
   let notFound = null;
   try {
     notFound = JSON.parse(r.body);
   } catch (_) {}
   check(
-    '未知路径 → 404 JSON',
-    r.res.status === 404 && !!notFound && typeof notFound.error === 'string',
+    '未知路径 → 404 JSON（含 NOT_FOUND 错误码）',
+    r.res.status === 404 &&
+      !!notFound &&
+      typeof notFound.error === 'string' &&
+      notFound.code === 'NOT_FOUND',
   );
   check(
-    '404 hint 列出公开端点 /4、/test、/api/self',
+    '404 hint 列出公开端点 /4、/test、/api/self、/webrtc',
     !!notFound &&
       typeof notFound.hint === 'string' &&
-      ['/4', '/test', '/api/self'].every((ep) => notFound.hint.includes(ep)),
+      ['/4', '/test', '/api/self', '/webrtc'].every((ep) => notFound.hint.includes(ep)),
   );
 });
 

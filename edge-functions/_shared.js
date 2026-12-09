@@ -97,10 +97,12 @@ function textResponse(body, status, extra) {
   return new Response(body, { status: status || 200, headers: baseHeaders(extra) });
 }
 
-export function jsonResponse(obj, status) {
+export function jsonResponse(obj, status, extra) {
   return new Response(JSON.stringify(obj, null, 2) + '\n', {
     status: status || 200,
-    headers: baseHeaders({ 'content-type': 'application/json; charset=utf-8' }),
+    headers: baseHeaders(
+      Object.assign({ 'content-type': 'application/json; charset=utf-8' }, extra),
+    ),
   });
 }
 
@@ -116,10 +118,20 @@ function wantsJson(request) {
   return acc.indexOf('application/json') !== -1;
 }
 
+/** 统一错误响应：客户端要求 JSON 时返回结构化 { error, code }，否则返回纯文本；保留 Allow 等附加头。 */
+function errorResponse(request, message, status, code, extra) {
+  if (wantsJson(request)) {
+    return jsonResponse({ error: message.trim(), code }, status, extra);
+  }
+  return textResponse(message, status, extra);
+}
+
 /** 方法门禁：本服务只有 IP 回显与页面，非 GET/HEAD 一律 405；放行返回 null */
 export function methodGuard(request) {
   if (request.method !== 'GET' && request.method !== 'HEAD') {
-    return textResponse('仅支持 GET/HEAD 请求。\n', 405, { allow: 'GET, HEAD' });
+    return errorResponse(request, '仅支持 GET/HEAD 请求。\n', 405, 'METHOD_NOT_ALLOWED', {
+      allow: 'GET, HEAD',
+    });
   }
   return null;
 }
@@ -131,14 +143,33 @@ export function subdomainPath(sub) {
   return null;
 }
 
+/** Host 解析（根入口与路径入口共用）：基于 subdomainPath 识别公开子域，防原型键误命中。 */
+export function hostInfo(request) {
+  let hostname = '';
+  try {
+    hostname = new URL(request.url).hostname;
+  } catch (_) {
+    /* ignore */
+  }
+  const labels = hostname.split('.');
+  const sub = labels.length >= 3 && subdomainPath(labels[0]) !== null ? labels[0] : '';
+  return {
+    hostname,
+    sub,
+    base: sub ? labels.slice(1).join('.') : hostname,
+  };
+}
+
 export function handleV4(request) {
   const ip = getClientIp(request);
-  if (!ip) return textResponse('无法获取客户端 IP 地址。\n', 400);
+  if (!ip) return errorResponse(request, '无法获取客户端 IP 地址。\n', 400, 'NO_CLIENT_IP');
   if (isIpv6(ip)) {
-    return textResponse(
+    return errorResponse(
+      request,
       '当前通过 IPv6 连接，无法获取您的 IPv4 地址。\n' +
         '请在 4.<domain> 的站点设置中关闭 IPv6 访问（强制仅 IPv4 可达），或改用 test 端点。\n',
       400,
+      'IPV6_ON_V4_ENDPOINT',
     );
   }
   if (wantsJson(request)) return jsonResponse({ ip, family: 'IPv4', service: 'edgeone-ip' });
@@ -147,7 +178,7 @@ export function handleV4(request) {
 
 export function handleTest(request) {
   const ip = getClientIp(request);
-  if (!ip) return textResponse('无法获取客户端 IP 地址。\n', 400);
+  if (!ip) return errorResponse(request, '无法获取客户端 IP 地址。\n', 400, 'NO_CLIENT_IP');
   const family = familyOf(ip);
   if (wantsJson(request)) {
     // 仅当本次连接确为 IPv6 时输出 ipv6Preferred；

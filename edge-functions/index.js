@@ -9,6 +9,7 @@ import {
   browserScript,
   familyOf,
   getClientIp,
+  hostInfo,
   isIp,
   methodGuard,
   handleV4,
@@ -20,35 +21,13 @@ import {
 } from './_shared.js';
 import * as shared from './_shared.js';
 
-/** hostInfo 与 onRequest 共用的 Host 分发表。 */
+export { hostInfo };
+
+/** onRequest 使用的 Host 分发表（合法子域集合由 _shared.js 的 subdomainPath 唯一定义）。 */
 const SUBDOMAIN_HANDLERS = {
   4: handleV4,
   test: handleTest,
 };
-
-/** Host 解析：request.url 的 hostname（URL 解析自动小写、自动剥端口）。
-    解析失败 hostname 落空串 → sub/base 均空，落查询网页分支，页面卡片经 probe 同源回退兜底。
-    首标签命中分发表才提取 sub；未命中时 base 为整 hostname（如 foo.4.ip.<域名>），由同源回退兜底。 */
-export function hostInfo(request) {
-  let hostname = '';
-  try {
-    hostname = new URL(request.url).hostname;
-  } catch (_) {
-    /* ignore */
-  }
-  const labels = hostname.split('.');
-  // hasOwnProperty.call 而非 Object.hasOwn（ES2022）：不把全站分发押在边缘运行时未验证的内建上；
-  // 防原型键（如 'constructor'）经 labels[0] 误命中
-  const sub =
-    labels.length >= 3 && Object.prototype.hasOwnProperty.call(SUBDOMAIN_HANDLERS, labels[0])
-      ? labels[0]
-      : '';
-  return {
-    hostname,
-    sub,
-    base: sub ? labels.slice(1).join('.') : hostname,
-  };
-}
 
 /* 此作用域经 browserScript 序列化后在浏览器运行，不在服务端执行。 */
 function uiScriptScope() {
@@ -396,8 +375,10 @@ export async function onRequest(context) {
   if (blocked) return blocked;
   const info = hostInfo(request);
 
-  // hostInfo 保证 sub 只会是 '' 或已验证表键——查表即全函数，无需二次守卫
-  const handler = SUBDOMAIN_HANDLERS[info.sub];
+  // hostInfo 仅返回 '' 或 subdomainPath 定义的公开子域，hasOwnProperty 守卫保证查表安全
+  const handler = Object.prototype.hasOwnProperty.call(SUBDOMAIN_HANDLERS, info.sub)
+    ? SUBDOMAIN_HANDLERS[info.sub]
+    : null;
   if (handler) return handler(request);
 
   // 根域名 / ip. 前缀 / Makers 默认域名 / 未知前缀 → 返回查询网页（首屏徽章：消费点自取 IP）

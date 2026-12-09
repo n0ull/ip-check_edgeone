@@ -24,18 +24,19 @@
 
 ## 文档地图
 
-| 文档                                                                                                            | 类别            | 读者            | 回答的问题                                         |
-| --------------------------------------------------------------------------------------------------------------- | --------------- | --------------- | -------------------------------------------------- |
-| [README.md](README.md)                                                                                          | 操作指南        | 部署者 / 使用者 | 如何部署、配置 DNS 与站点开关、使用 curl 与网页    |
-| [docs/reference.md](docs/reference.md)                                                                          | 参考            | 使用者 / 集成方 | 端点列表、响应头、JSON 契约与领域术语              |
-| [三域名架构](.agents/notes/implemented/architecture/2026-08-14-platform-constraints-and-three-domain-design.md) | 原理说明（ADR） | 维护者          | 为何采用三域名、为何不提供 `6.` 子域               |
-| [IP 获取契约](.agents/notes/implemented/architecture/2026-08-14-client-ip-acquisition-contract.md)              | 原理说明（ADR） | 维护者          | 为何生产只信 `request.eo.clientIp`、本地如何回退   |
-| [协议族语义](.agents/notes/implemented/feature/2026-08-14-protocol-family-semantics.md)                         | 原理说明（ADR） | 维护者          | 为何 IPv4 不称优先、`ipv6Preferred` 为何缺省       |
-| [查询网页与同源回退](.agents/notes/implemented/feature/2026-08-14-web-ui-and-same-origin-fallback.md)           | 原理说明（ADR） | 维护者          | 网页子域优先 + 同源回退与预连接取舍                |
-| [WebRTC 泄漏检查](.agents/notes/implemented/feature/2026-08-14-webrtc-leak-check.md)                            | 原理说明（ADR） | 维护者          | 浏览器本地检测边界、公共 STUN 选用与局限           |
-| [响应头与方法门禁](.agents/notes/implemented/feature/2026-08-15-preferred-header-and-method-guard.md)           | 原理说明（ADR） | 维护者          | `x-ip-preferred` 对齐与仅允许 GET/HEAD 的原因      |
-| [部署与域名管理](.agents/notes/implemented/process/2026-08-14-deployment-area-and-domain-management.md)         | 原理说明（ADR） | 维护者          | 区域锁定、Cloudflare 灰云、HSTS 与项目级 IPv6 兜底 |
-| [控制台 Git 集成部署](.agents/notes/implemented/process/2026-08-27-actions-removed-console-git-integration.md)  | 原理说明（ADR） | 维护者          | 为何移除 GitHub Actions、改由控制台 Git 集成发布   |
+| 文档                                                                                                                 | 类别            | 读者            | 回答的问题                                         |
+| -------------------------------------------------------------------------------------------------------------------- | --------------- | --------------- | -------------------------------------------------- |
+| [README.md](README.md)                                                                                               | 操作指南        | 部署者 / 使用者 | 如何部署、配置 DNS 与站点开关、使用 curl 与网页    |
+| [docs/reference.md](docs/reference.md)                                                                               | 参考            | 使用者 / 集成方 | 端点列表、响应头、JSON 契约与领域术语              |
+| [三域名架构](.agents/notes/implemented/architecture/2026-08-14-platform-constraints-and-three-domain-design.md)      | 原理说明（ADR） | 维护者          | 为何采用三域名、为何不提供 `6.` 子域               |
+| [IP 获取契约](.agents/notes/implemented/architecture/2026-08-14-client-ip-acquisition-contract.md)                   | 原理说明（ADR） | 维护者          | 为何生产只信 `request.eo.clientIp`、本地如何回退   |
+| [协议族语义](.agents/notes/implemented/feature/2026-08-14-protocol-family-semantics.md)                              | 原理说明（ADR） | 维护者          | 为何 IPv4 不称优先、`ipv6Preferred` 为何缺省       |
+| [查询网页与同源回退](.agents/notes/implemented/feature/2026-08-14-web-ui-and-same-origin-fallback.md)                | 原理说明（ADR） | 维护者          | 网页子域优先 + 同源回退与预连接取舍                |
+| [WebRTC 泄漏检查](.agents/notes/implemented/feature/2026-08-14-webrtc-leak-check.md)                                 | 原理说明（ADR） | 维护者          | 浏览器本地检测边界、公共 STUN 选用与局限           |
+| [响应头与方法门禁](.agents/notes/implemented/feature/2026-08-15-preferred-header-and-method-guard.md)                | 原理说明（ADR） | 维护者          | `x-ip-preferred` 对齐与仅允许 GET/HEAD 的原因      |
+| [错误协商与子域隔离](.agents/notes/implemented/feature/2026-12-10-error-negotiation-and-subdomain-path-isolation.md) | 原理说明（ADR） | 维护者          | 错误态 JSON 协商、`code` 契约与子域非根路径隔离    |
+| [部署与域名管理](.agents/notes/implemented/process/2026-08-14-deployment-area-and-domain-management.md)              | 原理说明（ADR） | 维护者          | 区域锁定、Cloudflare 灰云、HSTS 与项目级 IPv6 兜底 |
+| [控制台 Git 集成部署](.agents/notes/implemented/process/2026-08-27-actions-removed-console-git-integration.md)       | 原理说明（ADR） | 维护者          | 为何移除 GitHub Actions、改由控制台 Git 集成发布   |
 
 ## 文档、ADR 与 Issue 约定
 

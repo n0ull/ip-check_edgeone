@@ -42,6 +42,8 @@ IPv6 连接访问 `test.` 时的 JSON 示例：
 关键 HTTP 契约：
 
 - **方法限制**：仅接受 `GET` 和 `HEAD`，其他方法返回 `405` 并带 `Allow: GET, HEAD`。
+- **错误响应格式**：纯文本请求出错返回 `text/plain` 说明；携带 `?format=json` 或 `Accept: application/json` 时，`400` / `405` 返回结构化 JSON `{ "error": "...", "code": "..." }`（错误码：`NO_CLIENT_IP`、`IPV6_ON_V4_ENDPOINT`、`METHOD_NOT_ALLOWED`），`405` 仍保留 `Allow: GET, HEAD`。未知路径 `404` 返回 `{ "error": "not found", "code": "NOT_FOUND", "hint": "..." }`。
+- **子域路径隔离**：`4.ip.<域名>` 与 `test.ip.<域名>` 仅提供根路径 `/`（及 `/favicon.ico`）；非根路径（如 `/webrtc`、`/test`、`/4`）一律返回 `404`，避免在子域暴露网页或错位端点。
 - **通用响应头**：IP 响应包含 `Access-Control-Allow-Origin: *`、`Cache-Control: no-store` 与 `x-ip-family`（`IPv4` 或 `IPv6`）。
 - **IPv6 优先信号**：只有本次连接为 IPv6 时才返回响应头 `x-ip-preferred: IPv6` 与 JSON 字段 `ipv6Preferred: true`；IPv4 连接不输出这两项（字段缺失表示无法判定）。
 - **`4.` 站点保护**：当 `4.` 收到 IPv6 连接（通常是平台未关闭 IPv6 开关）时返回 `400`，不返回错误协议族地址。

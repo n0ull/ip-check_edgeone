@@ -8,6 +8,7 @@
 import {
   browserScript,
   getClientIp,
+  hostInfo,
   methodGuard,
   handleV4,
   handleTest,
@@ -238,6 +239,23 @@ export async function onRequest(context) {
     /* ignore */
   }
 
+  if (path === '/favicon.ico') {
+    return new Response(null, { status: 204, headers: baseHeaders() });
+  }
+
+  // 子域路径收口：4. 与 test. 仅提供根路径 /（由 index.js 处理），避免在强制 IPv4/双栈子域暴露网页或错位端点。
+  const { sub } = hostInfo(request);
+  if (sub) {
+    return jsonResponse(
+      {
+        error: 'not found',
+        code: 'NOT_FOUND',
+        hint: '子域名 ' + sub + '. 仅提供根路径 /，网页与路径端点请访问主域名。',
+      },
+      404,
+    );
+  }
+
   // 页面回退与服务端路由共用 subdomainPath。
   switch (path) {
     case subdomainPath('4'):
@@ -258,13 +276,13 @@ export async function onRequest(context) {
         service: 'edgeone-ip',
       });
     }
-    case '/favicon.ico':
-      return new Response(null, { status: 204, headers: baseHeaders() });
     default:
       return jsonResponse(
         {
           error: 'not found',
-          hint: '可用端点: ' + subdomainPath('4') + ' ' + subdomainPath('test') + ' /api/self',
+          code: 'NOT_FOUND',
+          hint:
+            '可用端点: ' + subdomainPath('4') + ' ' + subdomainPath('test') + ' /api/self /webrtc',
         },
         404,
       );
