@@ -61,9 +61,14 @@ function webrtcScriptScope() {
       var out = { pub: [], loc: [], err: null };
       var done = false;
       var pc = null;
+      var timer = null;
       function finish() {
         if (done) return;
         done = true;
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
         try {
           pc.close();
         } catch (_) {
@@ -102,7 +107,7 @@ function webrtcScriptScope() {
           out.err = e && e.message ? e.message : String(e);
           finish();
         });
-      setTimeout(finish, timeout);
+      timer = setTimeout(finish, timeout);
     });
   }
 

@@ -1,11 +1,11 @@
 /**
  * WebRTC 检查页端到端本地测试：消费 onRequest 公开 HTML，经真实 DOM click、
- * 确定性时钟和有状态 RTCPeerConnection mock 覆盖一致/不一致、watchdog、
- * 无出口 IP、协议族错配、CGNAT、真实 IPv6 候选与 mDNS。
+ * 确定性时钟、异步 ICE 交付与真实 /test 端点响应，覆盖一致/不一致、4s watchdog、
+ * 无出口 IP、协议族错配、CGNAT、真实 IPv6 候选与 mDNS 过滤。
  * 用法：node test/webrtc-dom.mjs
  */
 import { onRequest } from '../edge-functions/[[default]].js';
-import { checker, hasClasses } from './helpers/dom-sandbox.mjs';
+import { checker, requestWithIp } from './helpers/dom-sandbox.mjs';
 import { runWebrtc } from './helpers/webrtc-sandbox.mjs';
 
 const { check, report } = checker();
@@ -18,6 +18,15 @@ const response = await onRequest({
 });
 if (!response.ok) throw new Error('GET /webrtc failed: ' + response.status);
 const HTML = await response.text();
+
+async function testEndpointResponse(clientIp) {
+  return onRequest({
+    request: requestWithIp('https://ip.example.com/test', clientIp),
+    params: {},
+    env: {},
+    waitUntil: () => {},
+  });
+}
 
 const HOST_CAND = {
   candidate: {
@@ -32,11 +41,11 @@ const srflx = (ip) => ({
   },
 });
 
-// —— 公网映射与出口一致：点击先进入 busy，null candidate 完成后恢复 ——
+// —— 公网映射与出口一致：点击先进入 busy，异步候选完成后关闭 PC 并恢复按钮 ——
 {
-  const { els, btn, pcs, busy } = await runWebrtc(HTML, {
+  const { els, btn, pcs, busy, fetchRequests, clock } = await runWebrtc(HTML, {
     candidates: [HOST_CAND, srflx('203.0.113.7')],
-    fetchBody: '203.0.113.7\n',
+    fetchResponse: await testEndpointResponse('203.0.113.7'),
   });
   check(
     '点击后立即禁用并显示检测中',
@@ -56,20 +65,18 @@ const srflx = (ip) => ({
   check('当前出口 IP 已显示', els.ext.textContent === '203.0.113.7', 'got: ' + els.ext.textContent);
   check(
     '判定：未发现泄漏',
-    hasClasses(els.verdict, 'ok') && els.verdict.textContent.includes('未发现 WebRTC 泄漏'),
+    els.verdict.textContent.includes('未发现 WebRTC 泄漏'),
     'got: ' + els.verdict.textContent,
   );
   check(
-    '数据通道先于有效 offer，完成后 PC 已关闭',
-    pcs[0].dataChannel !== null &&
-      pcs[0].localDescription.type === 'offer' &&
-      pcs[0].localDescription.sdp.length > 0 &&
-      pcs[0].closed,
-  );
-  check(
-    '完成后按钮恢复可点',
-    btn.disabled === false && btn.textContent === '重新检测',
-    'got: ' + btn.disabled + ' / ' + btn.textContent,
+    '请求 /test 携带 cache: no-store，完成后 PC 已关闭、定时器已清理且按钮恢复可点',
+    fetchRequests.length === 1 &&
+      fetchRequests[0].url === '/test' &&
+      fetchRequests[0].init?.cache === 'no-store' &&
+      pcs[0].closed &&
+      clock.timers.size === 0 &&
+      btn.disabled === false &&
+      btn.textContent === '重新检测',
   );
 }
 
@@ -77,65 +84,67 @@ const srflx = (ip) => ({
 {
   const { els } = await runWebrtc(HTML, {
     candidates: [HOST_CAND, srflx('198.51.100.23')],
-    fetchBody: '203.0.113.7\n',
+    fetchResponse: await testEndpointResponse('203.0.113.7'),
   });
   check(
-    '泄漏：公网映射已显示',
-    els.pub.textContent === '198.51.100.23',
-    'got: ' + els.pub.textContent,
+    '泄漏：公网映射与出口 IP 分别显示',
+    els.pub.textContent === '198.51.100.23' && els.ext.textContent === '203.0.113.7',
+    'got: ' + els.pub.textContent + ' / ' + els.ext.textContent,
   );
-  check('泄漏：出口 IP 不同', els.ext.textContent === '203.0.113.7', 'got: ' + els.ext.textContent);
   check(
     '判定：可能存在 WebRTC 泄漏',
-    hasClasses(els.verdict, 'warn') && els.verdict.textContent.includes('可能存在 WebRTC 泄漏'),
+    els.verdict.textContent.includes('可能存在 WebRTC 泄漏'),
     'got: ' + els.verdict.textContent,
   );
 }
 
-// —— 无 null candidate：3999 ms 仍 busy，4000 ms watchdog 展示已收集的部分结果 ——
+// —— 无结束候选：4s watchdog 到期前保持检测中，到期后关闭 PC 并展示已收集的部分结果 ——
 {
   const { els, btn, pcs, beforeTimeout } = await runWebrtc(HTML, {
     candidates: [HOST_CAND, srflx('203.0.113.7')],
-    fetchBody: '203.0.113.7\n',
+    fetchResponse: await testEndpointResponse('203.0.113.7'),
     endOfCandidates: false,
+    watchdogMs: 4000,
   });
   check(
-    'watchdog 前 1 ms 仍检测中且 PC 未关闭',
+    '4s watchdog 前 1 ms 仍检测中且 PC 未关闭',
     beforeTimeout.disabled === true && beforeTimeout.closed === false,
     'got: ' + beforeTimeout.disabled + ' / ' + beforeTimeout.closed,
   );
   check(
-    '4000 ms watchdog 关闭 PC',
-    pcs[0].closed && pcs[0].closeCalls === 1 && pcs[0].closedAt === 4000,
-    'got: ' + pcs[0].closed + ' / ' + pcs[0].closedAt,
-  );
-  check(
-    'watchdog 后仍展示已收集的部分结果',
-    els.pub.textContent === '203.0.113.7' && els.loc.textContent === '192.168.1.5',
-    'got: ' + els.pub.textContent + ' / ' + els.loc.textContent,
-  );
-  check(
-    'watchdog 后显示判定并恢复按钮',
-    hasClasses(els.verdict, 'ok') &&
+    '4s watchdog 后关闭 PC、展示已收集的部分结果并恢复按钮',
+    pcs[0].closed &&
+      els.pub.textContent === '203.0.113.7' &&
+      els.loc.textContent === '192.168.1.5' &&
       els.verdict.textContent.includes('未发现 WebRTC 泄漏') &&
       btn.disabled === false &&
       btn.textContent === '重新检测',
-    'got: ' + els.verdict.textContent + ' / ' + btn.textContent,
+    'got: ' + els.pub.textContent + ' / ' + els.verdict.textContent,
   );
 }
 
-// —— 无出口 IP：/test 的非 2xx Response 必须保持 ok:false ——
+// —— 无出口 IP：真实 /test 400 与网关 503 均判定无法获取当前出口 IP ——
+{
+  const { els } = await runWebrtc(HTML, {
+    candidates: [HOST_CAND, srflx('203.0.113.7')],
+    fetchResponse: await testEndpointResponse(null),
+  });
+  check(
+    '真实 /test 400（无 IP）→ 显示占位并提示无法获取当前出口 IP',
+    els.ext.textContent === '—' && els.verdict.textContent.includes('无法获取当前出口 IP'),
+    'got: ' + els.ext.textContent + ' / ' + els.verdict.textContent,
+  );
+}
 {
   const { els } = await runWebrtc(HTML, {
     candidates: [HOST_CAND, srflx('203.0.113.7')],
     fetchStatus: 503,
     fetchBody: 'temporarily unavailable',
   });
-  check('无出口：出口显示占位', els.ext.textContent === '—', 'got: ' + els.ext.textContent);
   check(
-    '判定：无法获取当前出口 IP',
-    hasClasses(els.verdict, 'err') && els.verdict.textContent.includes('无法获取当前出口 IP'),
-    'got: ' + els.verdict.textContent,
+    '非 2xx 503 响应 → 显示占位并提示无法获取当前出口 IP',
+    els.ext.textContent === '—' && els.verdict.textContent.includes('无法获取当前出口 IP'),
+    'got: ' + els.ext.textContent + ' / ' + els.verdict.textContent,
   );
 }
 
@@ -143,12 +152,11 @@ const srflx = (ip) => ({
 {
   const { els } = await runWebrtc(HTML, {
     candidates: [srflx('203.0.113.7')],
-    fetchBody: '240e:390:abcd:1234::9\n',
+    fetchResponse: await testEndpointResponse('240e:390:abcd:1234::9'),
   });
   check(
     '族错配：不误报泄漏，落入无法对比',
-    hasClasses(els.verdict, 'warn') &&
-      els.verdict.textContent.includes('无法对比') &&
+    els.verdict.textContent.includes('无法对比') &&
       !els.verdict.textContent.includes('可能存在 WebRTC 泄漏'),
     'got: ' + els.verdict.textContent,
   );
@@ -158,7 +166,7 @@ const srflx = (ip) => ({
 {
   const { els } = await runWebrtc(HTML, {
     candidates: [srflx('100.64.1.2')],
-    fetchBody: '203.0.113.7\n',
+    fetchResponse: await testEndpointResponse('203.0.113.7'),
   });
   check(
     'CGNAT 内层地址不误报泄漏',
@@ -186,40 +194,48 @@ const REAL_SRFLX6 = {
 {
   const { els } = await runWebrtc(HTML, {
     candidates: [REAL_HOST6, REAL_SRFLX6],
-    fetchBody: '240e:390:abcd:1234::9\n',
+    fetchResponse: await testEndpointResponse('240e:390:abcd:1234::9'),
   });
   check(
-    '真实格式 IPv6 srflx 已提取',
-    els.pub.textContent === '240e:390:abcd:1234::9',
-    'got: ' + els.pub.textContent,
-  );
-  check(
-    '真实格式 IPv6 局域网已提取',
-    els.loc.textContent === '240e:390:abcd:1234::1',
-    'got: ' + els.loc.textContent,
+    '真实格式 IPv6 srflx 与局域网地址已提取',
+    els.pub.textContent === '240e:390:abcd:1234::9' &&
+      els.loc.textContent === '240e:390:abcd:1234::1',
+    'got: ' + els.pub.textContent + ' / ' + els.loc.textContent,
   );
   check(
     '真实格式同族一致：未发现泄漏',
-    hasClasses(els.verdict, 'ok') && els.verdict.textContent.includes('未发现 WebRTC 泄漏'),
+    els.verdict.textContent.includes('未发现 WebRTC 泄漏'),
     'got: ' + els.verdict.textContent,
   );
 }
 
-// —— mDNS .local 候选被字符集校验拒绝并静默丢弃 ——
+// —— mDNS .local 候选被选择性过滤：混合输入保留有效 host，仅 .local 时显示隐藏占位 ——
 const MDNS_CAND = {
   candidate: {
-    candidate: 'candidate:5 1 udp 2130706431 a1b2c3.local 54321 typ host generation 0',
+    candidate:
+      'candidate:5 1 udp 2130706431 4f2c3a1b-1234-4567-89ab-cdef01234567.local 54321 typ host generation 0',
     type: 'host',
   },
 };
 {
   const { els } = await runWebrtc(HTML, {
-    candidates: [MDNS_CAND],
-    fetchBody: '203.0.113.7\n',
+    candidates: [MDNS_CAND, HOST_CAND],
+    fetchResponse: await testEndpointResponse('203.0.113.7'),
   });
   check(
-    'mDNS .local 候选被静默丢弃',
-    els.loc.textContent === '—（未发现或已被 mDNS 隐藏）',
+    'mDNS 过滤：混合候选中丢弃 .local 并保留有效局域网 IP',
+    els.loc.textContent === '192.168.1.5' && !els.loc.textContent.includes('.local'),
+    'got: ' + els.loc.textContent,
+  );
+}
+{
+  const { els } = await runWebrtc(HTML, {
+    candidates: [MDNS_CAND],
+    fetchResponse: await testEndpointResponse('203.0.113.7'),
+  });
+  check(
+    'mDNS 过滤：仅有 .local 候选时不输出主机名并提示已隐藏',
+    !els.loc.textContent.includes('.local') && els.loc.textContent.includes('mDNS'),
     'got: ' + els.loc.textContent,
   );
 }

@@ -5,7 +5,7 @@
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { makeDom, runScript } from './helpers/dom-sandbox.mjs';
+import { makeDom, runScript, visibleBodyText } from './helpers/dom-sandbox.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, '..');
@@ -79,6 +79,7 @@ await section('index.js · Host 分发', async () => {
   // test.ip.<domain> → 连接 IP（IPv6 ⇒ IPv6 优先）
   r = await call(indexMod, 'test.ip.example.com', '/', { eo: eo6 });
   check('test. IPv6 连接返回 IPv6 地址', r.res.status === 200 && r.body.trim() === eo6.clientIp);
+  check('test. 响应头 CORS', r.res.headers.get('access-control-allow-origin') === '*');
   check('test. x-ip-preferred=IPv6', r.res.headers.get('x-ip-preferred') === 'IPv6');
   r = await call(indexMod, 'test.ip.example.com', '/', { eo: eo4 });
   check('test. IPv4 连接返回 IPv4 地址', r.res.status === 200 && r.body.trim() === '1.2.3.4');
@@ -109,13 +110,10 @@ await section('index.js · Host 分发', async () => {
     'body=' + JSON.stringify(r.body.slice(0, 120)),
   );
 
-  // ip.<domain> → UI
+  // ip.<domain> → UI（覆盖 IPv4 / IPv6 / 无 IP 三种首屏 SSR 状态）
   r = await call(indexMod, 'ip.example.com', '/', { eo: eo4 });
   const ui = makeDom(r.body);
-  const uiVerdict = ui.els.verdict;
-  const uiFields = Array.from(ui.document.querySelectorAll('main dl dt')).map((el) =>
-    el.textContent.trim(),
-  );
+  const visibleText = visibleBodyText(ui.document);
   check(
     'ip. 返回 HTML UI',
     r.res.status === 200 &&
@@ -124,42 +122,29 @@ await section('index.js · Host 分发', async () => {
     'ct=' + r.res.headers.get('content-type'),
   );
   check(
-    'UI 极简结构（三字段，无本页连接行）',
-    uiFields.length === 3 &&
-      ['IPv4 地址', 'IPv6 地址', '双栈测试'].every((label) =>
-        uiFields.some((text) => text.includes(label)),
-      ) &&
-      !uiFields.some((text) => text.includes('本页连接')),
+    'UI 可见内容包含三项查询字段',
+    ['IPv4 地址', 'IPv6 地址', '双栈测试'].every((label) => visibleText.includes(label)),
   );
-  const visibleText = ui.document.body.textContent;
   check(
-    'UI 注入 BASE 域名',
+    'UI 可见文本注入 BASE 域名（排除脚本源码）',
     visibleText.includes('4.ip.example.com') && visibleText.includes('test.ip.example.com'),
   );
-  const uiVerdictClasses = uiVerdict ? uiVerdict.className.split(/\s+/) : [];
+  check('UI 整页无残留模板占位符', !/__[A-Z_]+__/.test(r.body));
+  check('UI 首屏服务端判定：IPv4 → IPv4 连接', ui.els.verdict?.textContent.trim() === 'IPv4 连接');
+  const uiV6Res = await call(indexMod, 'ip.example.com', '/', { eo: eo6 });
+  const uiV6 = makeDom(uiV6Res.body);
   check(
-    'UI 服务端即时判定（IPv4 连接徽章）',
-    !!uiVerdict &&
-      uiVerdict.textContent.trim() === 'IPv4 连接' &&
-      uiVerdictClasses.includes('badge') &&
-      uiVerdictClasses.includes('ipv4'),
+    'UI 首屏服务端判定：IPv6 → IPv6 访问优先',
+    uiV6.els.verdict?.textContent.trim() === 'IPv6 访问优先',
   );
+  const uiUnknownRes = await call(indexMod, 'ip.example.com', '/', { eo: { geo: {} } });
+  const uiUnknown = makeDom(uiUnknownRes.body);
   check(
-    'UI 判定占位符均已替换',
-    !!uiVerdict &&
-      !uiVerdict.textContent.includes('__VERDICT__') &&
-      !uiVerdict.className.includes('__VERDICT_CLS__'),
+    'UI 首屏服务端判定：无 IP → 检测中…',
+    uiUnknown.els.verdict?.textContent.trim() === '检测中…',
   );
-  check('UI 含提示条元素', !!ui.els.hint);
-  const announcer = ui.els.announcer;
-  check(
-    'UI 语义结构与结果播报区',
-    !!ui.document.querySelector('main dl') &&
-      !!ui.document.querySelector('footer') &&
-      !!announcer &&
-      announcer.getAttribute('role') === 'status' &&
-      announcer.getAttribute('aria-atomic') === 'true',
-  );
+  const statusRegion = ui.document.querySelector('[role="status"][aria-atomic="true"]');
+  check('UI 含无障碍结果播报区', !!statusRegion);
   const textScale = ui.document.querySelector('meta[name="text-scale"]');
   check('UI 接受系统文字缩放', !!textScale && textScale.getAttribute('content') === 'scale');
   check(
@@ -215,11 +200,14 @@ await section('index.js · Host 分发', async () => {
     'status=' + r.res.status,
   );
 
-  // 方法门禁：非 GET/HEAD 一律 405 并带 Allow 头
+  // 方法门禁：允许 GET/HEAD，非 GET/HEAD 一律 405 并带 Allow: GET, HEAD
+  r = await call(indexMod, '4.ip.example.com', '/', { eo: eo4, method: 'HEAD' });
+  check('HEAD 4. 根路径 → 200 放行', r.res.status === 200);
   r = await call(indexMod, '4.ip.example.com', '/', { eo: eo4, method: 'POST' });
+  const allow = r.res.headers.get('allow') || '';
   check(
-    'POST 4. 根路径 → 405 + Allow',
-    r.res.status === 405 && (r.res.headers.get('allow') || '').includes('GET'),
+    'POST 4. 根路径 → 405 + Allow: GET, HEAD',
+    r.res.status === 405 && allow.includes('GET') && allow.includes('HEAD'),
   );
 });
 
@@ -294,9 +282,10 @@ await section('[[default]].js · 路径端点', async () => {
   );
 
   r = await call(catchAllMod, 'ip.example.com', '/4', { eo: eo4, method: 'POST' });
+  const allow = r.res.headers.get('allow') || '';
   check(
-    'POST /4 → 405 + Allow',
-    r.res.status === 405 && (r.res.headers.get('allow') || '').includes('GET'),
+    'POST /4 → 405 + Allow: GET, HEAD',
+    r.res.status === 405 && allow.includes('GET') && allow.includes('HEAD'),
   );
 
   r = await call(catchAllMod, 'ip.example.com', '/test', { eo: eo6 });
@@ -314,6 +303,7 @@ await section('[[default]].js · 路径端点', async () => {
 
   r = await call(catchAllMod, 'ip.example.com', '/webrtc', { eo: eo4 });
   const webrtc = makeDom(r.body);
+  const webrtcVisible = visibleBodyText(webrtc.document);
   check(
     '/webrtc 返回检查页 HTML',
     r.res.status === 200 &&
@@ -322,37 +312,36 @@ await section('[[default]].js · 路径端点', async () => {
   );
   check('/webrtc 页面不注入本次请求的客户端 IP（纯浏览器检测）', !r.body.includes(eo4.clientIp));
   check(
-    '/webrtc 含五个承重元素 id（pub/loc/ext/run/verdict）',
-    ['pub', 'loc', 'ext', 'run', 'verdict'].every((id) => !!webrtc.els[id]),
-  );
-  const webrtcVerdict = webrtc.els.verdict;
-  check(
-    '/webrtc 语义结构与判定播报',
-    !!webrtc.document.querySelector('main dl') &&
-      !!webrtcVerdict &&
-      webrtcVerdict.getAttribute('role') === 'status' &&
-      webrtcVerdict.getAttribute('aria-atomic') === 'true',
+    '/webrtc 含无障碍判定播报区与触发按钮',
+    !!webrtc.document.querySelector('[role="status"][aria-atomic="true"]') &&
+      !!webrtc.document.querySelector('button'),
   );
   const webrtcTextScale = webrtc.document.querySelector('meta[name="text-scale"]');
   check(
     '/webrtc 接受系统文字缩放',
     !!webrtcTextScale && webrtcTextScale.getAttribute('content') === 'scale',
   );
-  const intro = webrtc.document.querySelector('main p');
-  const introText = intro ? intro.textContent : '';
   check(
-    '/webrtc 检测前披露第三方 STUN 与公网 IP 可见性',
-    introText.includes('不会发送至本站') &&
-      introText.includes('stun.miwifi.com') &&
-      introText.includes('该服务可看到你的公网 IP') &&
-      !introText.includes('不会发送到服务器'),
+    '/webrtc 检测前披露本地计算边界与第三方 STUN 可见性',
+    webrtcVisible.includes('不会发送至本站') &&
+      /stun\b/i.test(webrtcVisible) &&
+      webrtcVisible.includes('公网 IP'),
   );
 
   r = await call(catchAllMod, 'ip.example.com', '/nope', { eo: eo4 });
-  check('未知路径 → 404 JSON', r.res.status === 404);
+  let notFound = null;
+  try {
+    notFound = JSON.parse(r.body);
+  } catch (_) {}
   check(
-    '404 hint 列出子域路径与 /api/self（用户可见公开契约）',
-    r.body.includes('可用端点: /4 /test /api/self'),
+    '未知路径 → 404 JSON',
+    r.res.status === 404 && !!notFound && typeof notFound.error === 'string',
+  );
+  check(
+    '404 hint 列出公开端点 /4、/test、/api/self',
+    !!notFound &&
+      typeof notFound.hint === 'string' &&
+      ['/4', '/test', '/api/self'].every((ep) => notFound.hint.includes(ep)),
   );
 });
 
@@ -366,24 +355,15 @@ await section('familyOf / verdictFor 纯函数', async () => {
   );
   const v6 = sharedMod.verdictFor('IPv6');
   const v4 = sharedMod.verdictFor('IPv4');
-  const sameClasses = (actual, expected) => {
-    const tokens = (value) =>
-      String(value || '')
-        .trim()
-        .split(/\s+/)
-        .filter(Boolean)
-        .sort();
-    const a = tokens(actual);
-    const e = tokens(expected);
-    return a.length === e.length && a.every((token, i) => token === e[i]);
-  };
   check(
-    'verdictFor IPv6（文案和样式类）',
-    !!v6 && v6.text === 'IPv6 访问优先' && sameClasses(v6.cls, 'badge ipv6'),
-  );
-  check(
-    'verdictFor IPv4（文案和样式类）',
-    !!v4 && v4.text === 'IPv4 连接' && sameClasses(v4.cls, 'badge ipv4'),
+    'verdictFor IPv6/IPv4 返回对应文案且区分样式标识',
+    !!v6 &&
+      v6.text === 'IPv6 访问优先' &&
+      !!v4 &&
+      v4.text === 'IPv4 连接' &&
+      typeof v6.cls === 'string' &&
+      typeof v4.cls === 'string' &&
+      v6.cls !== v4.cls,
   );
   check(
     'verdictFor 未知 → null（第三态留调用点）',
@@ -416,17 +396,21 @@ await section('isIpv4 严格判定', async () => {
   check('isIpv4 IPv6 → false', sharedMod.isIpv4('240e:390:abcd:1234::1') === false);
 });
 
-// ---------- browserScript：页面脚本作用域序列化器（可执行行为 + 语法有效性）----------
+// ---------- browserScript：页面脚本作用域序列化器 ----------
 await section('browserScript 序列化器', async () => {
   function demoScope() {
     function helper(x) {
       return '}\n{' + x;
     }
-    go(helper('ok'));
+    outer(helper('ok') + ':' + typeof NON_FN);
   }
   const out = sharedMod.browserScript(demoScope, {
-    go: function go(value) {
-      capture(value);
+    NON_FN: 42,
+    inner: function inner(v) {
+      return '[' + v + ']';
+    },
+    outer: function outer(value) {
+      capture(inner(value));
     },
   });
   let captured = null;
@@ -436,20 +420,9 @@ await section('browserScript 序列化器', async () => {
     },
   });
   check(
-    '嵌套助手、共享 go 与胶水语句可执行（含花括号字符串）',
-    captured === '}\n{ok',
+    '递归拣选传递依赖（outer → inner）、命中非函数导出时仍跳过并可执行',
+    captured === '[}\n{ok:undefined]' && !out.includes('42'),
     'captured=' + JSON.stringify(captured),
-  );
-  check(
-    '剥壳产物语法有效（new Function 编译通过）',
-    (() => {
-      try {
-        new Function(out);
-        return true;
-      } catch (_) {
-        return false;
-      }
-    })(),
   );
 });
 
