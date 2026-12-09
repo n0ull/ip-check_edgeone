@@ -22,9 +22,8 @@ import {
 } from './_shared.js';
 import * as shared from './_shared.js';
 
-/** 公共 STUN 单一配置来源：同时注入页面脚本与检测前隐私披露文案，避免两处漂移。 */
-const STUN_HOST = 'stun.miwifi.com';
-const STUN_URL = 'stun:' + STUN_HOST + ':3478';
+// 浏览器配置和隐私提示共用节点列表，避免新增节点时遗漏披露。
+const STUN_SERVERS = ['stun.miwifi.com:3478', 'stun.cloudflare.com:3478'];
 
 /* 此作用域经 browserScript 序列化后在浏览器运行，不在服务端执行。 */
 function webrtcScriptScope() {
@@ -46,20 +45,9 @@ function webrtcScriptScope() {
       : !/^f[cd][0-9a-f]{2}:|^fe80:/.test(ip);
   }
 
-  function extractIp(line) {
-    var toks = line.split(' ');
-    for (var i = 0; i < toks.length; i++) {
-      var t = toks[i];
-      if (!t || t === '0.0.0.0' || t === '::') continue;
-      // 复用共享 isIp（isIpv4 || isIpv6），mDNS 的 .local 主机名自然被排除
-      if (isIp(t)) return t;
-    }
-    return null;
-  }
-
   function detect(timeout) {
     return new Promise(function (resolve) {
-      var out = { pub: [], loc: [], err: null };
+      var out = { pub: [], loc: [], hasMdnsHost: false, err: null };
       var done = false;
       var pc = null;
       var timer = null;
@@ -78,7 +66,7 @@ function webrtcScriptScope() {
         resolve(out);
       }
       try {
-        pc = new RTCPeerConnection({ iceServers: [{ urls: ['__STUN_URL__'] }] });
+        pc = new RTCPeerConnection({ iceServers: [{ urls: '__STUN_URLS__' }] });
       } catch (e) {
         out.err = '浏览器不支持 WebRTC';
         finish();
@@ -90,14 +78,23 @@ function webrtcScriptScope() {
         /* ignore */
       }
       pc.onicecandidate = function (e) {
-        if (!e.candidate) {
+        var candidate = e.candidate;
+        if (!candidate) {
           finish();
           return;
         }
-        var ip = extractIp(e.candidate.candidate);
-        if (!ip) return;
-        if (e.candidate.type === 'srflx') addIp(out.pub, ip);
-        else if (e.candidate.type === 'host') addIp(out.loc, ip);
+        var line = candidate.candidate || '';
+        // RFC 8839 将候选地址放在第 5 个字段，后面的 raddr 是关联地址。
+        var address = line.trim().split(/\s+/)[4];
+        var isHost = candidate.type === 'host';
+        if (isHost && /\.local\.?$/i.test(address)) {
+          out.hasMdnsHost = true;
+          return;
+        }
+        var isPlaceholder = address === '0.0.0.0' || address === '::';
+        if (isPlaceholder || !isIp(address)) return;
+        if (candidate.type === 'srflx') addIp(out.pub, address);
+        else if (isHost) addIp(out.loc, address);
       };
       pc.createOffer()
         .then(function (o) {
@@ -136,21 +133,41 @@ function webrtcScriptScope() {
         text: '未获取到与出口同协议族的 WebRTC 公网映射（STUN 不可达、网络限制、协议族不匹配或映射为 CGNAT 私网），无法对比；已显示的局域网 IP 属于本机网卡。',
       };
     }
-    if (sameFamilyPub.indexOf(ext) !== -1) {
+    var differentPublicIps = sameFamilyPub.filter(function (ip) {
+      return ip !== ext;
+    });
+    if (!differentPublicIps.length) {
       return { cls: 'ok', text: 'WebRTC 公网 IP 与当前出口 IP 一致，未发现 WebRTC 泄漏。' };
     }
     return {
       cls: 'warn',
       text:
         'WebRTC 暴露了不同的公网 IP（' +
-        sameFamilyPub.join(', ') +
+        differentPublicIps.join(', ') +
         '），与当前出口（' +
         ext +
         '）不一致，可能存在 WebRTC 泄漏（如 VPN/代理未覆盖）。',
     };
   }
 
-  /** 集中视图渲染：由检测状态一次更新按钮、公网/局域网/出口卡片与判定区。 */
+  function describeLocalStatus(state) {
+    if (state.loc.length) {
+      return {
+        text: state.hasMdnsHost ? '部分局域网 IP 已被 mDNS 隐藏' : '已暴露本机地址',
+        cls: 'status warn',
+      };
+    }
+    if (state.hasMdnsHost) {
+      return {
+        text: '浏览器已启用 mDNS 隐藏局域网 IP',
+        cls: 'status ok',
+      };
+    }
+    if (state.err) return { text: '无法检测局域网 IP', cls: 'status warn' };
+    return { text: '未发现局域网 IP', cls: 'status' };
+  }
+
+  /** 集中视图渲染：由检测状态一次更新按钮、公网/局域网/mDNS 状态/出口卡片与判定区。 */
   function render(state) {
     var btn = $('run');
     btn.disabled = state.busy;
@@ -161,7 +178,11 @@ function webrtcScriptScope() {
       : state.err
         ? '—（' + state.err + '）'
         : '—（未获取到公网映射）';
-    $('loc').textContent = state.loc.length ? state.loc.join('\n') : '—（未发现或已被 mDNS 隐藏）';
+    $('loc').textContent = state.loc.length ? state.loc.join('\n') : '—';
+    var locView = describeLocalStatus(state);
+    var locStatus = $('loc-status');
+    locStatus.textContent = locView.text;
+    locStatus.className = locView.cls;
     $('ext').textContent = state.ext || '—';
     var verdict = $('verdict');
     verdict.className = 'verdict ' + state.verdict.cls;
@@ -176,6 +197,7 @@ function webrtcScriptScope() {
       busy: false,
       pub: r.pub,
       loc: r.loc,
+      hasMdnsHost: r.hasMdnsHost,
       err: r.err,
       ext: ext,
       verdict: evaluateVerdict(r.pub, ext),
@@ -185,8 +207,11 @@ function webrtcScriptScope() {
   $('run').addEventListener('click', run);
 }
 
-/** /webrtc 页脚本值：webrtcScriptScope 经 browserScript 序列化并注入单一 STUN_URL。 */
-const WEBRTC_SCRIPT = browserScript(webrtcScriptScope, shared).split('__STUN_URL__').join(STUN_URL);
+// esbuild 可能改写引号，所以替换时匹配两种字符串定界符。
+const WEBRTC_SCRIPT = browserScript(webrtcScriptScope, shared).replace(
+  /['"]__STUN_URLS__['"]/,
+  () => JSON.stringify(STUN_SERVERS.map((server) => 'stun:' + server)),
+);
 
 /** WebRTC 检查页：纯浏览器端检测（RTCPeerConnection + ICE candidates），结果不发送到服务器；模块加载时构建一次。 */
 const WEBRTC_HTML = renderHtmlPage({
@@ -198,12 +223,14 @@ const WEBRTC_HTML = renderHtmlPage({
     'button{display:inline-flex;align-items:center;justify-content:center;min-block-size:24px;min-inline-size:24px;background:#2a3a5c;color:#e8edf7;border:1px solid #7aa5ff;border-radius:8px;padding:10px 22px;font-size:.875rem;cursor:pointer}',
     'button:disabled{opacity:.5;cursor:default}',
     '.field{margin-top:20px}',
+    '.status{font-size:.75rem;color:#8fa0bd}',
+    '.status.ok{color:#4ade80}.status.warn{color:#fbbf24}',
     '.ip{font-size:1rem;overflow-wrap:anywhere;white-space:pre-line;line-height:1.6}',
     '.verdict{margin-top:20px;padding:12px 14px;border-radius:8px;font-size:.84375rem;line-height:1.8}',
     '.verdict:empty{margin-top:0;padding:0}',
-    '.ok{background:rgba(74,222,128,.12);color:#4ade80}',
-    '.warn{background:rgba(251,191,36,.1);color:#fbbf24}',
-    '.err{background:rgba(248,113,113,.12);color:#f87171}',
+    '.verdict.ok{background:rgba(74,222,128,.12);color:#4ade80}',
+    '.verdict.warn{background:rgba(251,191,36,.1);color:#fbbf24}',
+    '.verdict.err{background:rgba(248,113,113,.12);color:#f87171}',
     '.note{margin-top:16px;font-size:.75rem;color:#8fa0bd;line-height:1.7}',
     '@media (pointer:coarse){a,button{min-block-size:44px;min-inline-size:44px}}',
     '@media (max-width:32.5em){.ip{font-size:.875rem}}',
@@ -211,17 +238,17 @@ const WEBRTC_HTML = renderHtmlPage({
   body: [
     '<header><h1>WebRTC 检查</h1><a href="/">← 返回</a></header>',
     '<main>',
-    '<p class="sub">检测浏览器 WebRTC 暴露的网络地址：公网 IP（经 STUN 反射）与本机局域网 IP。结果由本机浏览器计算，不会发送至本站；点击检测会向 ' +
-      STUN_HOST +
-      ' 发起 STUN 请求，该服务可看到你的公网 IP。</p>',
-    '<button id="run">开始检测</button>',
+    '<p class="sub" id="stun-privacy">检测浏览器 WebRTC 暴露的公网与局域网 IP。结果由浏览器本地计算，不会发送至本站。点击检测后，浏览器可能向 ' +
+      STUN_SERVERS.join('、') +
+      ' 发起 STUN 请求。这些第三方服务可看到你的公网 IP。</p>',
+    '<button id="run" aria-describedby="stun-privacy">开始检测</button>',
     '<dl>',
     '<div class="field"><dt class="lbl">公网 IP（WebRTC）</dt><dd class="ip" id="pub">—</dd></div>',
-    '<div class="field"><dt class="lbl">局域网 IP</dt><dd class="ip" id="loc">—</dd></div>',
+    '<div class="field"><dt class="lbl"><span>局域网 IP</span><span class="status" id="loc-status"></span></dt><dd class="ip" id="loc">—</dd></div>',
     '<div class="field"><dt class="lbl">当前出口 IP</dt><dd class="ip" id="ext">—</dd></div>',
     '</dl>',
     '<div class="verdict" id="verdict" role="status" aria-atomic="true"></div>',
-    '<p class="note">说明：个别网络下 STUN 不可达时仅显示局域网 IP。浏览器以 mDNS 隐藏局域网地址时显示为 .local。WebRTC 泄露指浏览器绕过 VPN/代理暴露真实公网 IP，本页可帮助判断当前浏览器是否如此。</p>',
+    '<p class="note">STUN 不可达时，可能无法获取 WebRTC 公网 IP。浏览器用 mDNS 隐藏局域网地址时，本页会显示保护状态并省略 .local 主机名。WebRTC 泄漏指浏览器绕过 VPN/代理暴露真实公网 IP，本页可帮助判断当前浏览器是否如此。</p>',
     '</main>',
   ],
   script: WEBRTC_SCRIPT,

@@ -69,6 +69,14 @@ try {
       candidates,
       fetchResponse: testRes,
     });
+    const iceServers = pcs[0].config.iceServers;
+    const bundledStuns = iceServers.flatMap((server) => server.urls);
+    check(
+      '打包 WebRTC：注入两个 STUN 节点',
+      bundledStuns.length === 2 &&
+        bundledStuns.includes('stun:stun.miwifi.com:3478') &&
+        bundledStuns.includes('stun:stun.cloudflare.com:3478'),
+    );
     check(
       '打包 WebRTC：提取 srflx/host 并完成出口比对',
       els.pub.textContent === V4 &&

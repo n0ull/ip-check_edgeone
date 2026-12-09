@@ -58,15 +58,33 @@ const srflx = (ip) => ({
     'got: ' + els.pub.textContent,
   );
   check(
-    '局域网 IP（host）已显示',
-    els.loc.textContent === '192.168.1.5',
-    'got: ' + els.loc.textContent,
+    '局域网 IP（host）已显示并标注已暴露本机地址',
+    els.loc.textContent === '192.168.1.5' && els['loc-status'].textContent === '已暴露本机地址',
+    'got: ' + els.loc.textContent + ' / ' + els['loc-status'].textContent,
   );
   check('当前出口 IP 已显示', els.ext.textContent === '203.0.113.7', 'got: ' + els.ext.textContent);
   check(
     '判定：未发现泄漏',
     els.verdict.textContent.includes('未发现 WebRTC 泄漏'),
     'got: ' + els.verdict.textContent,
+  );
+  const iceServers = pcs[0].config.iceServers;
+  const stunUrls = iceServers.flatMap((server) => server.urls);
+  check(
+    '配置双 STUN 节点（miwifi + cloudflare）',
+    stunUrls.length === 2 &&
+      stunUrls.includes('stun:stun.miwifi.com:3478') &&
+      stunUrls.includes('stun:stun.cloudflare.com:3478'),
+    'got: ' + JSON.stringify(stunUrls),
+  );
+  const disclosedServers = stunUrls.map((url) => url.slice('stun:'.length)).join('、');
+  const privacyNotice = btn.previousElementSibling;
+  check(
+    '检测按钮前的隐私提示列出实际配置的全部 STUN 节点',
+    privacyNotice === els['stun-privacy'] &&
+      btn.getAttribute('aria-describedby') === privacyNotice.id &&
+      privacyNotice.textContent.includes(disclosedServers),
+    'got: ' + privacyNotice?.textContent,
   );
   check(
     '请求 /test 携带 cache: no-store，完成后 PC 已关闭、定时器已清理且按钮恢复可点',
@@ -94,6 +112,19 @@ const srflx = (ip) => ({
   check(
     '判定：可能存在 WebRTC 泄漏',
     els.verdict.textContent.includes('可能存在 WebRTC 泄漏'),
+    'got: ' + els.verdict.textContent,
+  );
+}
+
+{
+  const { els } = await runWebrtc(HTML, {
+    candidates: [srflx('203.0.113.7'), srflx('198.51.100.23')],
+    fetchResponse: await testEndpointResponse('203.0.113.7'),
+  });
+  check(
+    '多个同族公网候选：即使有匹配的出口也报告不一致的地址',
+    els.verdict.textContent.includes('可能存在 WebRTC 泄漏') &&
+      els.verdict.textContent.includes('不同的公网 IP（198.51.100.23）'),
     'got: ' + els.verdict.textContent,
   );
 }
@@ -209,7 +240,7 @@ const REAL_SRFLX6 = {
   );
 }
 
-// —— mDNS .local 候选被选择性过滤：混合输入保留有效 host，仅 .local 时显示隐藏占位 ——
+// —— mDNS 保护状态区分：混合候选 / 仅 .local / 无局域网候选三态明确区分 ——
 const MDNS_CAND = {
   candidate: {
     candidate:
@@ -223,9 +254,10 @@ const MDNS_CAND = {
     fetchResponse: await testEndpointResponse('203.0.113.7'),
   });
   check(
-    'mDNS 过滤：混合候选中丢弃 .local 并保留有效局域网 IP',
-    els.loc.textContent === '192.168.1.5' && !els.loc.textContent.includes('.local'),
-    'got: ' + els.loc.textContent,
+    'mDNS 混合候选：单独标注部分隐藏并显示可见的局域网 IP',
+    els.loc.textContent === '192.168.1.5' &&
+      els['loc-status'].textContent === '部分局域网 IP 已被 mDNS 隐藏',
+    'got: ' + els.loc.textContent + ' / ' + els['loc-status'].textContent,
   );
 }
 {
@@ -234,9 +266,35 @@ const MDNS_CAND = {
     fetchResponse: await testEndpointResponse('203.0.113.7'),
   });
   check(
-    'mDNS 过滤：仅有 .local 候选时不输出主机名并提示已隐藏',
-    !els.loc.textContent.includes('.local') && els.loc.textContent.includes('mDNS'),
-    'got: ' + els.loc.textContent,
+    '仅有 mDNS 候选：地址栏显示占位，状态单独说明 mDNS 保护',
+    els.loc.textContent === '—' &&
+      els['loc-status'].textContent === '浏览器已启用 mDNS 隐藏局域网 IP',
+    'got: ' + els.loc.textContent + ' / ' + els['loc-status'].textContent,
+  );
+}
+{
+  const { els } = await runWebrtc(HTML, {
+    candidates: [srflx('203.0.113.7')],
+    fetchResponse: await testEndpointResponse('203.0.113.7'),
+  });
+  check(
+    '无局域网候选：地址栏显示占位，状态提示未发现局域网 IP',
+    els.loc.textContent === '—' && els['loc-status'].textContent === '未发现局域网 IP',
+    'got: ' + els.loc.textContent + ' / ' + els['loc-status'].textContent,
+  );
+}
+
+{
+  const { els } = await runWebrtc(HTML, {
+    webrtcSupported: false,
+    fetchResponse: await testEndpointResponse('203.0.113.7'),
+  });
+  check(
+    '浏览器不支持 WebRTC：局域网状态为无法检测',
+    els.pub.textContent.includes('浏览器不支持 WebRTC') &&
+      els.loc.textContent === '—' &&
+      els['loc-status'].textContent === '无法检测局域网 IP',
+    'got: ' + els.pub.textContent + ' / ' + els['loc-status'].textContent,
   );
 }
 

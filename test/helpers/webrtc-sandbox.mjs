@@ -53,6 +53,7 @@ class FakeClock {
 
 /**
  * options:
+ * - webrtcSupported: false 时模拟浏览器缺少 RTCPeerConnection。
  * - candidates: 按序发送的 RTCIceCandidateEvent 形状对象；默认随后异步发送 null candidate。
  * - endOfCandidates: false 时不发结束候选，仅由 watchdogMs 完成。
  * - watchdogMs: 预期 watchdog 超时毫秒数（默认 4000，仅 endOfCandidates: false 时使用）。
@@ -61,6 +62,7 @@ class FakeClock {
  */
 export async function runWebrtc(html, options = {}) {
   const {
+    webrtcSupported = true,
     candidates = [],
     endOfCandidates = true,
     watchdogMs = 4000,
@@ -184,7 +186,7 @@ export async function runWebrtc(html, options = {}) {
 
   runScript(scripts, {
     document,
-    RTCPeerConnection: MockPC,
+    RTCPeerConnection: webrtcSupported ? MockPC : undefined,
     fetch,
     setTimeout: clock.setTimeout,
     clearTimeout: clock.clearTimeout,

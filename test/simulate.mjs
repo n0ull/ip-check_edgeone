@@ -360,11 +360,17 @@ await section('[[default]].js · 路径端点', async () => {
     !!webrtcTextScale && webrtcTextScale.getAttribute('content') === 'scale',
   );
   check('/webrtc 整页无残留模板占位符', !/__[A-Z_]+__/.test(r.body));
+  const webrtcPrivacy = webrtc.els['stun-privacy']?.textContent || '';
   check(
-    '/webrtc 检测前披露本地计算边界与第三方 STUN 可见性',
-    webrtcVisible.includes('不会发送至本站') &&
-      /stun\b/i.test(webrtcVisible) &&
-      webrtcVisible.includes('公网 IP'),
+    '/webrtc 检测前说明本地计算和第三方 STUN 的公网 IP 可见性',
+    webrtcPrivacy.includes('不会发送至本站') &&
+      webrtcPrivacy.includes('第三方服务可看到你的公网 IP'),
+  );
+  check(
+    '/webrtc 底部说明省略 .local 主机名并使用「WebRTC 泄漏」',
+    webrtcVisible.includes('省略 .local 主机名') &&
+      !webrtcVisible.includes('显示为 .local') &&
+      !webrtcVisible.includes('WebRTC 泄露'),
   );
 
   // 子域路径隔离：4. / test. 仅开放根路径与 /favicon.ico，非根路径一律 404

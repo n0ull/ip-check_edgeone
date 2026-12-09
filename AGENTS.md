@@ -33,6 +33,7 @@
 | [协议族语义](.agents/notes/implemented/feature/2026-08-14-protocol-family-semantics.md)                              | 原理说明（ADR） | 维护者          | 为何 IPv4 不称优先、`ipv6Preferred` 为何缺省       |
 | [查询网页与同源回退](.agents/notes/implemented/feature/2026-08-14-web-ui-and-same-origin-fallback.md)                | 原理说明（ADR） | 维护者          | 网页子域优先 + 同源回退与预连接取舍                |
 | [WebRTC 泄漏检查](.agents/notes/implemented/feature/2026-08-14-webrtc-leak-check.md)                                 | 原理说明（ADR） | 维护者          | 浏览器本地检测边界、公共 STUN 选用与局限           |
+| [WebRTC 多 STUN 与 mDNS 状态](.agents/notes/implemented/feature/2026-12-10-webrtc-multi-stun-and-mdns-status.md)     | 原理说明（ADR） | 维护者          | 主备 STUN 单一配置与显式 mDNS 保护状态区分         |
 | [响应头与方法门禁](.agents/notes/implemented/feature/2026-08-15-preferred-header-and-method-guard.md)                | 原理说明（ADR） | 维护者          | `x-ip-preferred` 对齐与仅允许 GET/HEAD 的原因      |
 | [错误协商与子域隔离](.agents/notes/implemented/feature/2026-12-10-error-negotiation-and-subdomain-path-isolation.md) | 原理说明（ADR） | 维护者          | 错误态 JSON 协商、`code` 契约与子域非根路径隔离    |
 | [部署与域名管理](.agents/notes/implemented/process/2026-08-14-deployment-area-and-domain-management.md)              | 原理说明（ADR） | 维护者          | 区域锁定、Cloudflare 灰云、HSTS 与项目级 IPv6 兜底 |
