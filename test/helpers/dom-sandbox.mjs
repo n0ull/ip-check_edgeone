@@ -141,7 +141,7 @@ export async function runUiPage(html, routes, options = {}) {
   const calls = [];
   const requests = [];
   const tracker = createPendingTracker();
-  const { document, els, scripts } = makeDom(html);
+  const { window, document, els, scripts } = makeDom(html);
 
   const fetch = (url, init) => {
     const u = String(url);
@@ -149,7 +149,7 @@ export async function runUiPage(html, routes, options = {}) {
     requests.push({ url: u, init });
     return tracker.track(
       (async () => {
-        const route = routes[u];
+        const route = typeof routes === 'function' ? await routes(u, calls.length) : routes[u];
         if (!route) throw new TypeError('Failed to fetch: ' + u);
         const res =
           route instanceof Response
@@ -167,10 +167,12 @@ export async function runUiPage(html, routes, options = {}) {
     );
   };
 
-  runScript(scripts, { document, fetch });
-  await tracker.waitUntilIdle(() => true, 3000, 'UI page did not settle within 3000ms');
+  runScript(scripts, { document, fetch, ...(options.globals || {}) });
+  const waitUntilIdle = () =>
+    tracker.waitUntilIdle(() => true, 3000, 'UI page did not settle within 3000ms');
+  await waitUntilIdle();
 
-  return { document, els, calls, requests };
+  return { window, document, els, calls, requests, waitUntilIdle };
 }
 
 /** check/report 计数器（输出格式与各测试文件一致） */

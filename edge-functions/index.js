@@ -52,6 +52,14 @@ export function hostInfo(request) {
 
 /* 此作用域经 browserScript 序列化后在浏览器运行，不在服务端执行。 */
 function uiScriptScope() {
+  var inFlight = false;
+
+  function nowMs() {
+    return typeof performance !== 'undefined' && typeof performance.now === 'function'
+      ? performance.now()
+      : Date.now();
+  }
+
   function setStatus(id, text, cls) {
     var el = document.getElementById(id);
     el.textContent = text;
@@ -64,31 +72,51 @@ function uiScriptScope() {
   }
 
   async function probe(base, sub) {
+    var t0 = nowMs();
     try {
       var res = await fetch('https://' + sub + '.' + base + '/', { cache: 'no-store' });
       var t = (await res.text()).trim();
-      if (res.ok && isIp(t)) return { ip: t, viaFallback: false, error: null };
+      if (res.ok && isIp(t)) {
+        return {
+          ip: t,
+          viaFallback: false,
+          error: null,
+          ms: Math.max(0, Math.round(nowMs() - t0)),
+        };
+      }
     } catch (e) {
       /* 子域不可达（未绑定自定义域名 / DNS 未配置），走同源回退 */
     }
+    t0 = nowMs();
     try {
       var res2 = await fetch(subdomainPath(sub), { cache: 'no-store' });
       var t2 = (await res2.text()).trim();
-      if (res2.ok && isIp(t2)) return { ip: t2, viaFallback: true, error: null };
+      if (res2.ok && isIp(t2)) {
+        return {
+          ip: t2,
+          viaFallback: true,
+          error: null,
+          ms: Math.max(0, Math.round(nowMs() - t0)),
+        };
+      }
       if (isServerErrorText(t2)) {
-        return { ip: null, viaFallback: false, error: t2.split('，')[0] || '不可用' };
+        return { ip: null, viaFallback: false, error: t2.split('，')[0] || '不可用', ms: null };
       }
     } catch (e2) {
       /* ignore */
     }
-    return { ip: null, viaFallback: false, error: '请求失败' };
+    return { ip: null, viaFallback: false, error: '请求失败', ms: null };
+  }
+
+  function withMs(label, ms) {
+    return typeof ms === 'number' ? label + ' · ' + ms + ' ms' : label;
   }
 
   function setProbeStatus(id, result) {
     if (result.ip) {
       setStatus(
         id,
-        result.viaFallback ? 'OK（同源回退）' : 'OK',
+        withMs(result.viaFallback ? 'OK（同源回退）' : 'OK', result.ms),
         result.viaFallback ? 'warn' : 'ok',
       );
     } else {
@@ -96,32 +124,60 @@ function uiScriptScope() {
     }
   }
 
-  /** 集中视图渲染：由 { v4, test } 一次派生全部卡片、徽章、提示条与屏幕阅读器播报，消除多处覆写。 */
+  function syncCopyButtons(values) {
+    var buttons = document.querySelectorAll('button[data-copy]');
+    for (var i = 0; i < buttons.length; i++) {
+      var btn = buttons[i];
+      var key = btn.getAttribute('data-copy');
+      btn.disabled = !values[key];
+    }
+  }
+
+  /** 集中视图渲染：由状态一次派生全部卡片、耗时、复制按钮、徽章、提示条与屏幕阅读器播报。 */
   function render(state) {
+    var refreshBtn = document.getElementById('refresh');
+    if (refreshBtn) {
+      refreshBtn.disabled = !!state.busy;
+      refreshBtn.textContent = state.busy ? '检测中…' : '重新检测';
+    }
+    if (state.busy) {
+      document.getElementById('v4').textContent = '—';
+      document.getElementById('v6').textContent = '—';
+      document.getElementById('test').textContent = '—';
+      setStatus('v4-status', '加载中…', '');
+      setStatus('v6-status', '加载中…', '');
+      setStatus('test-status', '加载中…', '');
+      syncCopyButtons({});
+      return;
+    }
+
     var v4 = state.v4;
     var test = state.test;
     var f = test.ip ? familyOf(test.ip) : null;
     var v = f ? verdictFor(f) : null;
+    var v6Ip = f === 'IPv6' ? test.ip : null;
 
-    if (v4.ip) document.getElementById('v4').textContent = v4.ip;
+    document.getElementById('v4').textContent = v4.ip || '—';
     setProbeStatus('v4-status', v4);
 
-    if (test.ip) document.getElementById('test').textContent = test.ip;
+    document.getElementById('test').textContent = test.ip || '—';
     if (f === 'IPv4') {
-      setStatus('test-status', '本次连接为 IPv4，无法判定 IPv6 是否存在', 'warn');
+      setStatus('test-status', withMs('本次连接为 IPv4，无法判定 IPv6 是否存在', test.ms), 'warn');
     } else {
       setProbeStatus('test-status', test);
     }
 
     // IPv6 卡片：由双栈测试结果派生（IPv6 连接时 test 返回的地址即你的 IPv6）
-    if (f === 'IPv6') {
-      document.getElementById('v6').textContent = test.ip;
-      setStatus('v6-status', 'OK', 'ok');
+    document.getElementById('v6').textContent = v6Ip || '—';
+    if (v6Ip) {
+      setStatus('v6-status', withMs('OK', test.ms), 'ok');
     } else if (f) {
       setStatus('v6-status', '当前连接为 IPv4，未获取到 IPv6', 'err');
     } else {
       setStatus('v6-status', '不可用', 'err');
     }
+
+    syncCopyButtons({ v4: v4.ip, v6: v6Ip, test: test.ip });
 
     var verdict = document.getElementById('verdict');
     if (v) {
@@ -133,25 +189,106 @@ function uiScriptScope() {
     }
 
     var hint = document.getElementById('hint');
-    if (hint && (v4.viaFallback || test.viaFallback)) hint.style.display = 'block';
+    if (hint) hint.style.display = v4.viaFallback || test.viaFallback ? 'block' : '';
 
     // 三个字段更新完成后一次播报；加载过程不逐项打断屏幕阅读器
     document.getElementById('announcer').textContent =
       '查询完成。IPv4：' +
       (v4.ip || '未获取到') +
       '；IPv6：' +
-      (f === 'IPv6' ? test.ip : '未获取到') +
+      (v6Ip || '未获取到') +
       '；判定：' +
       (v ? v.text : '无法判定') +
       '。';
   }
 
-  async function init(base) {
-    var results = await Promise.all([probe(base, '4'), probe(base, 'test')]);
-    render({ v4: results[0], test: results[1] });
+  function announce(msg) {
+    var el = document.getElementById('announcer');
+    if (el) el.textContent = msg;
   }
 
-  init('__BASE__');
+  async function copyText(text, onResult) {
+    if (!text) return;
+    try {
+      if (
+        typeof navigator !== 'undefined' &&
+        navigator.clipboard &&
+        typeof navigator.clipboard.writeText === 'function'
+      ) {
+        await navigator.clipboard.writeText(text);
+        onResult(true);
+        return;
+      }
+    } catch (_) {
+      /* fall through to legacy fallback */
+    }
+    var ta = null;
+    try {
+      ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = typeof document.execCommand === 'function' && document.execCommand('copy');
+      onResult(!!ok);
+    } catch (_) {
+      onResult(false);
+    } finally {
+      if (ta && ta.parentNode) ta.parentNode.removeChild(ta);
+    }
+  }
+
+  function bindCopyButtons() {
+    var buttons = document.querySelectorAll('button[data-copy], button[data-copy-text]');
+    for (var i = 0; i < buttons.length; i++) {
+      (function (btn) {
+        var origLabel = btn.textContent;
+        var timer = null;
+        function flash(ok) {
+          if (timer) clearTimeout(timer);
+          var label = ok ? '已复制' : '复制失败';
+          btn.textContent = label;
+          announce(label + '。');
+          timer = setTimeout(function () {
+            timer = null;
+            btn.textContent = origLabel;
+          }, 1500);
+        }
+        btn.addEventListener('click', function () {
+          var targetId = btn.getAttribute('data-copy');
+          var text = targetId
+            ? document.getElementById(targetId).textContent.trim()
+            : btn.getAttribute('data-copy-text');
+          if (!text || text === '—') return;
+          copyText(text, flash);
+        });
+      })(buttons[i]);
+    }
+  }
+
+  async function init(base) {
+    if (inFlight) return;
+    inFlight = true;
+    render({ busy: true });
+    try {
+      var results = await Promise.all([probe(base, '4'), probe(base, 'test')]);
+      render({ busy: false, v4: results[0], test: results[1] });
+    } finally {
+      inFlight = false;
+    }
+  }
+
+  var base = '__BASE__';
+  bindCopyButtons();
+  var refreshBtn = document.getElementById('refresh');
+  if (refreshBtn) {
+    refreshBtn.addEventListener('click', function () {
+      init(base);
+    });
+  }
+  init(base);
 }
 
 /** 主页脚本值：uiScriptScope 经 browserScript 序列化；__BASE__ 占位符由 renderUi 在请求时替换。 */
@@ -177,9 +314,11 @@ const UI_TEMPLATE = renderHtmlPage({
   headExtra: '__PRECONNECT__',
   maxWidth: '520px',
   pageCss: [
+    '.head-act{display:flex;flex-wrap:wrap;align-items:center;gap:8px}',
     '.sub{color:#8fa0bd;font-size:.8125rem;margin-bottom:26px}',
     '.field{margin-bottom:22px}',
     '.field:last-of-type{margin-bottom:30px}',
+    '.ip-row{display:flex;align-items:center;justify-content:space-between;gap:12px}',
     '.ip{font-size:1.375rem;word-break:break-all;line-height:1.45}',
     '.status{font-size:.75rem;color:#8fa0bd}',
     '.ok{color:#4ade80}.err{color:#f87171}.warn{color:#fbbf24}',
@@ -187,29 +326,34 @@ const UI_TEMPLATE = renderHtmlPage({
     '.badge.ipv6{background:rgba(74,222,128,.15);color:#4ade80}',
     '.badge.ipv4{background:rgba(96,165,250,.15);color:#60a5fa}',
     '.badge.unknown{background:rgba(251,191,36,.12);color:#fbbf24}',
+    '.btn{display:inline-flex;align-items:center;justify-content:center;min-block-size:24px;min-inline-size:24px;background:#1a2438;color:#e8edf7;border:1px solid #6b88bd;border-radius:6px;padding:2px 10px;font-size:.75rem;cursor:pointer;flex-shrink:0}',
+    '.btn:hover:not(:disabled){border-color:#7aa5ff;background:#243352}',
+    '.btn:disabled{opacity:.45;cursor:default}',
     '.curl{background:#0d1220;border:1px solid #26324a;border-radius:8px;padding:12px 14px;font-family:Consolas,Menlo,monospace;font-size:.78125rem;line-height:1.9;color:#9fb2d1;overflow-x:auto}',
+    '.curl-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:4px}',
+    '.curl-row code{font-family:inherit;white-space:nowrap}',
     '.curl b{color:#c9d6f0;font-weight:600}',
     '.hint{display:none;margin-top:14px;padding:10px 12px;border-radius:8px;background:rgba(251,191,36,.08);border:1px solid rgba(251,191,36,.25);color:#fbbf24;font-size:.78125rem;line-height:1.7}',
     '.visually-hidden{position:absolute;clip-path:inset(50%);overflow:hidden;width:1px;height:1px;margin:-1px;padding:0;border:0;white-space:nowrap}',
     '.foot{margin-top:18px;font-size:.75rem;color:#8fa0bd;text-align:center}',
     '.foot a{display:inline-flex;align-items:center;min-block-size:24px;min-inline-size:24px;color:#7aa5ff;text-decoration:none}',
-    '@media (pointer:coarse){.foot a{min-block-size:44px;min-inline-size:44px}}',
+    '@media (pointer:coarse){.foot a,.btn{min-block-size:44px;min-inline-size:44px}}',
     '@media (max-width:32.5em){.ip{font-size:1.0625rem}}',
   ],
   body: [
-    '<header><h1>IP 查询</h1><span id="verdict" class="__VERDICT_CLS__">__VERDICT__</span></header>',
+    '<header><h1>IP 查询</h1><div class="head-act"><span id="verdict" class="__VERDICT_CLS__">__VERDICT__</span><button type="button" id="refresh" class="btn">重新检测</button></div></header>',
     '<main>',
     '<p class="sub">返回你的公网 IP 地址，不含属地、ASN 信息</p>',
     '<dl>',
-    '<div class="field"><dt class="lbl"><span>IPv4 地址</span><span class="status" id="v4-status">加载中…</span></dt><dd class="ip" id="v4">—</dd></div>',
-    '<div class="field"><dt class="lbl"><span>IPv6 地址</span><span class="status" id="v6-status">加载中…</span></dt><dd class="ip" id="v6">—</dd></div>',
-    '<div class="field"><dt class="lbl"><span>双栈测试</span><span class="status" id="test-status">加载中…</span></dt><dd class="ip" id="test">—</dd></div>',
+    '<div class="field"><dt class="lbl"><span>IPv4 地址</span><span class="status" id="v4-status">加载中…</span></dt><dd class="ip-row"><span class="ip" id="v4">—</span><button type="button" class="btn" data-copy="v4" aria-label="复制 IPv4 地址" disabled>复制</button></dd></div>',
+    '<div class="field"><dt class="lbl"><span>IPv6 地址</span><span class="status" id="v6-status">加载中…</span></dt><dd class="ip-row"><span class="ip" id="v6">—</span><button type="button" class="btn" data-copy="v6" aria-label="复制 IPv6 地址" disabled>复制</button></dd></div>',
+    '<div class="field"><dt class="lbl"><span>双栈测试</span><span class="status" id="test-status">加载中…</span></dt><dd class="ip-row"><span class="ip" id="test">—</span><button type="button" class="btn" data-copy="test" aria-label="复制双栈测试地址" disabled>复制</button></dd></div>',
     '</dl>',
     '<div class="curl">',
-    '  # 命令行用法<br>',
-    '  curl <b>4.__BASE__</b> → 返回你的 IPv4<br>',
-    '  curl <b>test.__BASE__</b> → 返回本次连接 IP（IPv6 即 IPv6 访问优先）',
-    '  </div>',
+    '  <div># 命令行用法</div>',
+    '  <div class="curl-row"><code>curl <b>4.__BASE__</b> → 返回你的 IPv4</code><button type="button" class="btn" data-copy-text="curl https://4.__BASE__/" aria-label="复制 IPv4 curl 命令">复制</button></div>',
+    '  <div class="curl-row"><code>curl <b>test.__BASE__</b> → 返回本次连接 IP（IPv6 即 IPv6 访问优先）</code><button type="button" class="btn" data-copy-text="curl https://test.__BASE__/" aria-label="复制双栈 curl 命令">复制</button></div>',
+    '</div>',
     '<div class="hint" id="hint">提示：当前为同源回退结果（未绑定自定义域名）。绑定自定义域名（全 CNAME，4. 站点关闭 IPv6 访问）后，4. 必返 IPv4，test. 返回本次连接 IP。</div>',
     '<p class="visually-hidden" id="announcer" role="status" aria-atomic="true"></p>',
     '</main>',

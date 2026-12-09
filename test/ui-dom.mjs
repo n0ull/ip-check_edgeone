@@ -52,8 +52,12 @@ async function fallbackRoutes(clientIp) {
   check('双栈：test 字段填充', els.test.textContent === V6);
   check('双栈：徽章判定 IPv6 访问优先', els.verdict.textContent === 'IPv6 访问优先');
   check(
-    '双栈：IPv6 卡片由 test 派生',
-    els.v6.textContent === V6 && els['v6-status'].textContent === 'OK',
+    '双栈：IPv6 卡片由 test 派生并显示耗时',
+    els.v6.textContent === V6 &&
+      els['v6-status'].textContent.startsWith('OK') &&
+      /\d+\s*ms/.test(els['v4-status'].textContent) &&
+      /\d+\s*ms/.test(els['test-status'].textContent) &&
+      /\d+\s*ms/.test(els['v6-status'].textContent),
   );
   const announced = els.announcer.textContent;
   check(
@@ -109,6 +113,93 @@ async function fallbackRoutes(clientIp) {
   check('IPv6 回退：test 与 v6 字段填充', els.test.textContent === V6 && els.v6.textContent === V6);
   check('IPv6 回退：徽章判定 IPv6 访问优先', els.verdict.textContent === 'IPv6 访问优先');
   check('IPv6 回退：提示条可见', isElementVisible(document, els.hint));
+}
+
+// —— 一键复制（IP 字段 + curl 命令）与未获取到 IP 时禁用复制 ——
+{
+  const copied = [];
+  const html = await pageHtml(null);
+  const { window, document } = await runUiPage(html, await subdomainRoutes(V4, V4), {
+    pageUrl: PAGE_URL,
+    globals: {
+      navigator: {
+        clipboard: {
+          writeText: async (text) => {
+            copied.push(text);
+          },
+        },
+      },
+    },
+  });
+  const v4Copy = document.querySelector('button[data-copy="v4"]');
+  const v6Copy = document.querySelector('button[data-copy="v6"]');
+  const curlButtons = document.querySelectorAll('button[data-copy-text]');
+  v4Copy.dispatchEvent(new window.Event('click', { bubbles: true }));
+  for (const b of curlButtons) b.dispatchEvent(new window.Event('click', { bubbles: true }));
+  await new Promise((r) => setTimeout(r, 0));
+  check(
+    '一键复制：可用 IP 可复制并播报反馈，不可用 IPv6 按钮保持禁用',
+    v4Copy.disabled === false &&
+      v6Copy.disabled === true &&
+      copied.includes(V4) &&
+      v4Copy.textContent === '已复制' &&
+      document.getElementById('announcer').textContent.includes('已复制'),
+  );
+  check(
+    '一键复制：4. 与 test. curl 命令均可一键复制',
+    copied.includes('curl https://4.' + BASE + '/') &&
+      copied.includes('curl https://test.' + BASE + '/') &&
+      Array.from(curlButtons).every((b) => b.textContent === '已复制'),
+  );
+}
+
+// —— 主页「重新检测」按钮：切换网络后点击重新拉取并刷新展示与耗时 ——
+{
+  const V4_NEW = '198.51.100.42';
+  let round = 1;
+  let tick = 100;
+  const html = await pageHtml(null);
+  const { window, els, calls, waitUntilIdle } = await runUiPage(
+    html,
+    async (url) => {
+      tick += 25;
+      if (url === 'https://4.' + BASE + '/') {
+        return onRequest({ request: requestWithIp(url, round === 1 ? V4 : V4_NEW) });
+      }
+      if (url === 'https://test.' + BASE + '/') {
+        return onRequest({ request: requestWithIp(url, round === 1 ? V4 : V6) });
+      }
+      return null;
+    },
+    {
+      pageUrl: PAGE_URL,
+      globals: {
+        performance: { now: () => tick },
+      },
+    },
+  );
+  check(
+    '重新检测前：首轮显示旧 IPv4 且展示毫秒耗时',
+    els.v4.textContent === V4 &&
+      els.v6.textContent === '—' &&
+      /\d+\s*ms/.test(els['v4-status'].textContent),
+  );
+  round = 2;
+  const callsBefore = calls.length;
+  els.refresh.dispatchEvent(new window.Event('click', { bubbles: true }));
+  const busyState = { disabled: els.refresh.disabled, text: els.refresh.textContent };
+  await waitUntilIdle();
+  check(
+    '点击重新检测：请求中禁用并显示检测中，完成后刷新新 IP、徽章与按钮状态',
+    busyState.disabled === true &&
+      busyState.text === '检测中…' &&
+      calls.length > callsBefore &&
+      els.v4.textContent === V4_NEW &&
+      els.v6.textContent === V6 &&
+      els.verdict.textContent === 'IPv6 访问优先' &&
+      els.refresh.disabled === false &&
+      els.refresh.textContent === '重新检测',
+  );
 }
 
 report();
