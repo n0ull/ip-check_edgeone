@@ -5,7 +5,14 @@
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { makeDom, runScript, visibleBodyText } from './helpers/dom-sandbox.mjs';
+import {
+  bodyText,
+  createFetchMock,
+  createPendingTracker,
+  makeDom,
+  requestWithIp,
+  runScript,
+} from './helpers/dom-sandbox.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.join(here, '..');
@@ -45,6 +52,12 @@ async function call(mod, host, pathname, opts) {
   const res = await mod.onRequest({ request, params: {}, env: {}, waitUntil: () => {} });
   const body = await res.text();
   return { res, body };
+}
+
+function isSuccessfulJson(response) {
+  const contentType = response.headers.get('content-type') || '';
+  const mimeType = contentType.split(';', 1)[0].trim().toLowerCase();
+  return response.status === 200 && mimeType === 'application/json';
 }
 
 async function section(title, fn) {
@@ -109,7 +122,7 @@ await section('index.js · Host 分发', async () => {
   } catch (_) {}
   check(
     'test. ?format=json 输出 JSON',
-    !!j && j.ip === eo6.clientIp && j.ipv6Preferred === true,
+    isSuccessfulJson(r.res) && j?.ip === eo6.clientIp && j.ipv6Preferred === true,
     'body=' + JSON.stringify(r.body.slice(0, 80)),
   );
   r = await call(indexMod, 'test.ip.example.com', '/?format=json', { eo: eo4 });
@@ -119,14 +132,14 @@ await section('index.js · Host 分发', async () => {
   } catch (_) {}
   check(
     'test. IPv4 连接 JSON 不含 ipv6Preferred（无法判定）',
-    !!j && j.family === 'IPv4' && !('ipv6Preferred' in j),
+    isSuccessfulJson(r.res) && j?.family === 'IPv4' && !('ipv6Preferred' in j),
     'body=' + JSON.stringify(r.body.slice(0, 120)),
   );
 
   // ip.<domain> → UI（覆盖 IPv4 / IPv6 / 无 IP 三种首屏 SSR 状态）
   r = await call(indexMod, 'ip.example.com', '/', { eo: eo4 });
   const ui = makeDom(r.body);
-  const visibleText = visibleBodyText(ui.document);
+  const uiText = bodyText(ui.document);
   check(
     'ip. 返回 HTML UI',
     r.res.status === 200 &&
@@ -135,12 +148,12 @@ await section('index.js · Host 分发', async () => {
     'ct=' + r.res.headers.get('content-type'),
   );
   check(
-    'UI 可见内容包含三项查询字段',
-    ['IPv4 地址', 'IPv6 地址', '双栈测试'].every((label) => visibleText.includes(label)),
+    'UI 正文包含三项查询字段',
+    ['IPv4 地址', 'IPv6 地址', '双栈测试'].every((label) => uiText.includes(label)),
   );
   check(
-    'UI 可见文本注入 BASE 域名（排除脚本源码）',
-    visibleText.includes('4.ip.example.com') && visibleText.includes('test.ip.example.com'),
+    'UI 正文包含查询子域',
+    uiText.includes('4.ip.example.com') && uiText.includes('test.ip.example.com'),
   );
   check('UI 整页无残留模板占位符', !/__[A-Z_]+__/.test(r.body));
   check('UI 首屏服务端判定：IPv4 → IPv4 连接', ui.els.verdict?.textContent.trim() === 'IPv4 连接');
@@ -295,7 +308,10 @@ await section('[[default]].js · 路径端点', async () => {
   try {
     j = JSON.parse(r.body);
   } catch (_) {}
-  check('/4?format=json 输出 JSON', !!j && j.ip === '8.8.8.8' && j.family === 'IPv4');
+  check(
+    '/4?format=json 输出 JSON',
+    isSuccessfulJson(r.res) && j?.ip === eo4.clientIp && j.family === 'IPv4',
+  );
 
   r = await call(catchAllMod, 'ip.example.com', '/4', {
     eo: eo4,
@@ -305,7 +321,10 @@ await section('[[default]].js · 路径端点', async () => {
   try {
     j = JSON.parse(r.body);
   } catch (_) {}
-  check('/4 Accept: application/json 输出 JSON', !!j && j.ip === '8.8.8.8' && j.family === 'IPv4');
+  check(
+    '/4 Accept: application/json 输出 JSON',
+    isSuccessfulJson(r.res) && j?.ip === eo4.clientIp && j.family === 'IPv4',
+  );
 
   // 已移除的别名必须继续返回 404。
   const aliasStatuses = [];
@@ -334,14 +353,17 @@ await section('[[default]].js · 路径端点', async () => {
   try {
     j = JSON.parse(r.body);
   } catch (_) {}
-  check('/api/self 输出 JSON', !!j && j.ip === '8.8.8.8' && j.family === 'IPv4');
+  check(
+    '/api/self 输出 JSON',
+    isSuccessfulJson(r.res) && j?.ip === eo4.clientIp && j.family === 'IPv4',
+  );
 
   r = await call(catchAllMod, 'ip.example.com', '/favicon.ico', { eo: eo4 });
   check('/favicon.ico → 204', r.res.status === 204);
 
   r = await call(catchAllMod, 'ip.example.com', '/webrtc', { eo: eo4 });
   const webrtc = makeDom(r.body);
-  const webrtcVisible = visibleBodyText(webrtc.document);
+  const webrtcText = bodyText(webrtc.document);
   check(
     '/webrtc 返回检查页 HTML',
     r.res.status === 200 &&
@@ -360,17 +382,15 @@ await section('[[default]].js · 路径端点', async () => {
     !!webrtcTextScale && webrtcTextScale.getAttribute('content') === 'scale',
   );
   check('/webrtc 整页无残留模板占位符', !/__[A-Z_]+__/.test(r.body));
-  const webrtcPrivacy = webrtc.els['stun-privacy']?.textContent || '';
   check(
-    '/webrtc 检测前说明本地计算和第三方 STUN 的公网 IP 可见性',
-    webrtcPrivacy.includes('不会发送至本站') &&
-      webrtcPrivacy.includes('第三方服务可看到你的公网 IP'),
+    '/webrtc 正文说明本地计算和第三方 STUN 的公网 IP 可见性',
+    webrtcText.includes('不会发送至本站') && webrtcText.includes('第三方服务可看到你的公网 IP'),
   );
   check(
     '/webrtc 底部说明省略 .local 主机名并使用「WebRTC 泄漏」',
-    webrtcVisible.includes('省略 .local 主机名') &&
-      !webrtcVisible.includes('显示为 .local') &&
-      !webrtcVisible.includes('WebRTC 泄露'),
+    webrtcText.includes('省略 .local 主机名') &&
+      !webrtcText.includes('显示为 .local') &&
+      !webrtcText.includes('WebRTC 泄露'),
   );
 
   // 子域路径隔离：4. / test. 仅开放根路径与 /favicon.ico，非根路径一律 404
@@ -482,6 +502,64 @@ await section('isIpv4 / isIpv6 / isIp 判定', async () => {
       sharedMod.isIp('256.1.1.1') === false &&
       sharedMod.isIp('a1b2c3.local') === false,
   );
+});
+
+await section('浏览器请求夹具', async () => {
+  const ip = '203.0.113.7';
+  const v4Url = 'https://4.ip.example.com/';
+  const pageOrigin = 'https://ip.example.com';
+  const originOnlyUrl = 'https://origin-only.example.com/';
+  const credentialedUrl = 'https://credentials.example.com/';
+  const { fetch } = createFetchMock(pageOrigin, {
+    [v4Url]: (request) => indexMod.onRequest({ request: requestWithIp(request, ip) }),
+    '/test': (request) => catchAllMod.onRequest({ request: requestWithIp(request, ip) }),
+    [originOnlyUrl]: () =>
+      new Response(ip, { headers: { 'access-control-allow-origin': pageOrigin } }),
+    [credentialedUrl]: () =>
+      new Response(ip, {
+        headers: {
+          'access-control-allow-origin': pageOrigin,
+          'access-control-allow-credentials': 'true',
+        },
+      }),
+  });
+  const relative = await fetch('/test');
+  const absolute = await fetch(pageOrigin + '/test#result');
+  check(
+    '同源相对 URL 和带片段的绝对 URL 均从 /test 获取 IP',
+    (await relative.text()).trim() === ip && (await absolute.text()).trim() === ip,
+  );
+  const posted = await fetch(v4Url, { method: 'POST' });
+  check('夹具将 POST 交给真实端点并得到 405', posted.status === 405);
+  const withCredentials = { credentials: 'include' };
+  const [wildcard, missingPermission] = await Promise.allSettled([
+    fetch(v4Url, withCredentials),
+    fetch(originOnlyUrl, withCredentials),
+  ]);
+  check('带凭据的跨源请求拒绝通配来源', wildcard.reason instanceof TypeError);
+  check('带凭据的跨源请求要求响应许可凭据', missingPermission.reason instanceof TypeError);
+  const accepted = await fetch(credentialedUrl, withCredentials);
+  check('精确来源与凭据许可齐备时允许读取响应', (await accepted.text()) === ip);
+
+  const tracker = createPendingTracker();
+  let release;
+  tracker.track(
+    new Promise((resolve) => {
+      release = resolve;
+    }),
+  );
+  const releaseTimer = setTimeout(release, 100);
+  const timeoutMessage = '等待浏览器请求超时';
+  let failure;
+  try {
+    await tracker.waitUntilIdle(() => true, 10, timeoutMessage);
+  } catch (error) {
+    failure = error;
+  } finally {
+    clearTimeout(releaseTimer);
+    release();
+  }
+  check('挂起的请求达到期限时立即报告等待超时', failure?.message === timeoutMessage);
 });
 
 // ---------- browserScript：页面脚本作用域序列化器 ----------

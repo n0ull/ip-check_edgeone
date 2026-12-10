@@ -119,6 +119,16 @@ function webrtcScriptScope() {
     return null;
   }
 
+  function addressForComparison(ip, family) {
+    if (family !== 'IPv6') return ip;
+    try {
+      // URL 的 IPv6 主机序列化把压缩式和展开式归一为相同的地址文本。
+      return new URL('http://[' + ip + ']/').hostname;
+    } catch (_) {
+      return ip;
+    }
+  }
+
   function evaluateVerdict(pub, ext) {
     if (!ext) return { cls: 'err', text: '无法获取当前出口 IP，请返回主页重试。' };
     // family 对齐：ext 来自 HTTP 出口（IPv6 优先时 /test 返回 IPv6），srflx 的协议族取决于 STUN 路径，二者无同族契约——
@@ -133,8 +143,9 @@ function webrtcScriptScope() {
         text: '未获取到与出口同协议族的 WebRTC 公网映射（STUN 不可达、网络限制、协议族不匹配或映射为 CGNAT 私网），无法对比；已显示的局域网 IP 属于本机网卡。',
       };
     }
+    var exitAddress = addressForComparison(ext, extFamily);
     var differentPublicIps = sameFamilyPub.filter(function (ip) {
-      return ip !== ext;
+      return addressForComparison(ip, extFamily) !== exitAddress;
     });
     if (!differentPublicIps.length) {
       return { cls: 'ok', text: 'WebRTC 公网 IP 与当前出口 IP 一致，未发现 WebRTC 泄漏。' };

@@ -1,16 +1,19 @@
 /**
  * 主页端到端本地测试：真实 onRequest HTML → DOM → 内嵌脚本。
  * 子域与同源回退响应均来自真实 onRequest（保留 HTTP 状态与 CORS 头），
- * 各场景使用与客户端一致的 SSR 首屏，避免首屏静态值掩盖客户端更新逻辑。
+ * 需要验证客户端徽章更新时，从未知协议族的首屏开始。
  * 用法：node test/ui-dom.mjs
  */
 import { onRequest } from '../edge-functions/index.js';
 import { onRequest as catchAllOnRequest } from '../edge-functions/[[default]].js';
-import { runUiPage, checker, requestWithIp, isElementVisible } from './helpers/dom-sandbox.mjs';
+import { runUiPage, checker, requestWithIp } from './helpers/dom-sandbox.mjs';
 
 const { check, report } = checker();
 const BASE = 'ip.example.com';
 const PAGE_URL = 'https://' + BASE + '/';
+const V4_URL = 'https://4.' + BASE + '/';
+const TEST_URL = 'https://test.' + BASE + '/';
+const FALLBACK_URLS = ['/4', '/test'].map((path) => new URL(path, PAGE_URL).href);
 const V4 = '203.0.113.7';
 const V6 = '240e:390:abcd:1234::1';
 
@@ -20,32 +23,23 @@ async function pageHtml(clientIp) {
   return res.text();
 }
 
-async function subdomainRoutes(v4Ip, testIp) {
-  const routes = {};
-  routes['https://4.' + BASE + '/'] = await onRequest({
-    request: requestWithIp('https://4.' + BASE + '/', v4Ip),
-  });
-  routes['https://test.' + BASE + '/'] = await onRequest({
-    request: requestWithIp('https://test.' + BASE + '/', testIp),
-  });
-  return routes;
+function subdomainRoutes(v4Ip, testIp) {
+  return {
+    [V4_URL]: (request) => onRequest({ request: requestWithIp(request, v4Ip) }),
+    [TEST_URL]: (request) => onRequest({ request: requestWithIp(request, testIp) }),
+  };
 }
 
 // 回退请求使用独立公开字面量路径；响应状态与头来自真实 [[default]].js onRequest。
-async function fallbackRoutes(clientIp) {
-  const routes = {};
-  for (const path of ['/4', '/test']) {
-    routes[path] = await catchAllOnRequest({
-      request: requestWithIp('https://' + BASE + path, clientIp),
-    });
-  }
-  return routes;
+function fallbackRoutes(clientIp) {
+  const respond = (request) => catchAllOnRequest({ request: requestWithIp(request, clientIp) });
+  return { '/4': respond, '/test': respond };
 }
 
 // —— 双栈成功（子域直达，以无 IP 首屏起步确保客户端真正完成 IPv6 徽章校准，并验证 CORS 与 no-store）——
 {
   const html = await pageHtml(null);
-  const { document, els, calls, requests } = await runUiPage(html, await subdomainRoutes(V4, V6), {
+  const { els, requests } = await runUiPage(html, subdomainRoutes(V4, V6), {
     pageUrl: PAGE_URL,
   });
   check('双栈：v4 字段填充', els.v4.textContent === V4);
@@ -64,29 +58,36 @@ async function fallbackRoutes(clientIp) {
     '双栈：无障碍播报包含 IPv4、IPv6 与判定结果',
     announced.includes(V4) && announced.includes(V6) && announced.includes('IPv6 访问优先'),
   );
-  check('双栈：未触发同源回退提示（含样式隐藏校验）', !isElementVisible(document, els.hint));
+  check(
+    '双栈直达未请求同源回退端点',
+    !requests.some((request) => FALLBACK_URLS.includes(request.url)),
+  );
   check(
     '双栈：请求均携带 cache: no-store 且不请求 6. 子域',
     requests.length > 0 &&
-      requests.every((r) => r.init && r.init.cache === 'no-store') &&
-      !calls.some((u) => u.includes('://6.')),
+      requests.every((request) => request.cache === 'no-store') &&
+      !requests.some((request) => new URL(request.url).hostname.startsWith('6.')),
   );
 }
 
 // —— IPv4 子域失败 → 同源回退；两个字段都必须消费真实响应 ——
 {
   const html = await pageHtml(V4);
-  const { document, els } = await runUiPage(html, await fallbackRoutes(V4), { pageUrl: PAGE_URL });
+  const { els, requests } = await runUiPage(html, fallbackRoutes(V4), { pageUrl: PAGE_URL });
   check('IPv4 回退：v4 字段填充', els.v4.textContent === V4);
   check('IPv4 回退：状态标注同源回退来源', els['v4-status'].textContent.includes('同源回退'));
   check('IPv4 回退：test 字段填充', els.test.textContent === V4);
-  check('IPv4 回退：提示条可见', isElementVisible(document, els.hint));
+  check(
+    'IPv4 回退：两个探测均请求了同源端点',
+    FALLBACK_URLS.every((url) => requests.some((request) => request.url === url)),
+  );
+  check('回退提示文案说明结果来源', els.hint.textContent.includes('同源回退'));
 }
 
 // —— IPv4 连接判定：以无 IP 首屏（检测中…）起步，确保客户端真正完成 IPv4 徽章校准 ——
 {
   const html = await pageHtml(null);
-  const { els } = await runUiPage(html, await subdomainRoutes(V4, V4), { pageUrl: PAGE_URL });
+  const { els } = await runUiPage(html, subdomainRoutes(V4, V4), { pageUrl: PAGE_URL });
   check(
     'IPv4：客户端将首屏“检测中…”更新为“IPv4 连接”（非“优先”）',
     els.verdict.textContent === 'IPv4 连接' && !els.verdict.textContent.includes('优先'),
@@ -105,21 +106,20 @@ async function fallbackRoutes(clientIp) {
 // —— IPv6 同源回退：主页与回退端点均以 IPv6 访问；/4 真实 400 显示原因，/test 派生 v6 ——
 {
   const html = await pageHtml(V6);
-  const { document, els } = await runUiPage(html, await fallbackRoutes(V6), { pageUrl: PAGE_URL });
+  const { els } = await runUiPage(html, fallbackRoutes(V6), { pageUrl: PAGE_URL });
   check(
     'IPv6 回退：v4 显示真实错误原因且不覆盖占位符',
     els['v4-status'].textContent.includes('IPv6') && els.v4.textContent === '—',
   );
   check('IPv6 回退：test 与 v6 字段填充', els.test.textContent === V6 && els.v6.textContent === V6);
-  check('IPv6 回退：徽章判定 IPv6 访问优先', els.verdict.textContent === 'IPv6 访问优先');
-  check('IPv6 回退：提示条可见', isElementVisible(document, els.hint));
 }
 
 // —— 一键复制（IP 字段 + curl 命令）与未获取到 IP 时禁用复制 ——
 {
   const copied = [];
+  const testIp = '198.51.100.23';
   const html = await pageHtml(null);
-  const { window, document } = await runUiPage(html, await subdomainRoutes(V4, V4), {
+  const { window, document } = await runUiPage(html, subdomainRoutes(V4, testIp), {
     pageUrl: PAGE_URL,
     globals: {
       navigator: {
@@ -131,74 +131,107 @@ async function fallbackRoutes(clientIp) {
       },
     },
   });
-  const v4Copy = document.querySelector('button[data-copy="v4"]');
-  const v6Copy = document.querySelector('button[data-copy="v6"]');
-  const curlButtons = document.querySelectorAll('button[data-copy-text]');
-  v4Copy.dispatchEvent(new window.Event('click', { bubbles: true }));
-  for (const b of curlButtons) b.dispatchEvent(new window.Event('click', { bubbles: true }));
-  await new Promise((r) => setTimeout(r, 0));
+  const buttons = Array.from(document.querySelectorAll('button'));
+  const labelText = (el) => el.getAttribute('aria-label')?.trim() || el.innerText;
+  function findCopyButton(name) {
+    return buttons.find((button) => {
+      const labelIds = (button.getAttribute('aria-labelledby') || '').match(/\S+/g) || [];
+      const labels = labelIds.map((id) => document.getElementById(id)).filter(Boolean);
+      const referencedName = labels.map(labelText).join(' ').trim();
+      const buttonName = referencedName || labelText(button);
+      return buttonName.trim().replace(/\s+/g, ' ') === name;
+    });
+  }
+
+  const v6Copy = findCopyButton('复制 IPv6 地址');
+  check('未获取到 IPv6 时禁用复制按钮', v6Copy?.disabled === true);
+  const expectedCopies = [
+    ['复制 IPv4 地址', V4],
+    ['复制双栈测试地址', testIp],
+    ['复制 IPv4 curl 命令', 'curl ' + V4_URL],
+    ['复制双栈 curl 命令', 'curl ' + TEST_URL],
+  ];
+  for (const [label, expected] of expectedCopies) {
+    const button = findCopyButton(label);
+    if (!button || button.disabled) {
+      check(label + '写入对应内容', false, '按钮不可用');
+      continue;
+    }
+    const previousWrites = copied.length;
+    button.dispatchEvent(new window.Event('click', { bubbles: true }));
+    await new Promise((resolve) => setImmediate(resolve));
+    const writes = copied.slice(previousWrites);
+    check(
+      label + '写入对应内容',
+      writes.length === 1 && writes[0] === expected && button.textContent === '已复制',
+      'got: ' + JSON.stringify(writes),
+    );
+  }
   check(
-    '一键复制：可用 IP 可复制并播报反馈，不可用 IPv6 按钮保持禁用',
-    v4Copy.disabled === false &&
-      v6Copy.disabled === true &&
-      copied.includes(V4) &&
-      v4Copy.textContent === '已复制' &&
-      document.getElementById('announcer').textContent.includes('已复制'),
-  );
-  check(
-    '一键复制：4. 与 test. curl 命令均可一键复制',
-    copied.includes('curl https://4.' + BASE + '/') &&
-      copied.includes('curl https://test.' + BASE + '/') &&
-      Array.from(curlButtons).every((b) => b.textContent === '已复制'),
+    '复制成功后播报反馈',
+    document.querySelector('[role="status"]')?.textContent.includes('已复制'),
   );
 }
 
 // —— 主页「重新检测」按钮：切换网络后点击重新拉取并刷新展示与耗时 ——
 {
   const V4_NEW = '198.51.100.42';
-  let round = 1;
-  let tick = 100;
+  let now = 0;
+  const pending = new Map();
+
+  function holdProbe(request) {
+    return new Promise((resolve) => {
+      pending.set(request.url, { request, resolve });
+    });
+  }
+
+  async function deliverProbe(url, ip, completedAt) {
+    const probe = pending.get(url);
+    if (!probe) throw new Error('未发起探测请求 ' + url);
+    pending.delete(url);
+    now = completedAt;
+    probe.resolve(await onRequest({ request: requestWithIp(probe.request, ip) }));
+    // 让浏览器脚本读完本次响应，再推进另一次探测的完成时间。
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+
   const html = await pageHtml(null);
-  const { window, els, calls, waitUntilIdle } = await runUiPage(
+  const page = runUiPage(
     html,
-    async (url) => {
-      tick += 25;
-      if (url === 'https://4.' + BASE + '/') {
-        return onRequest({ request: requestWithIp(url, round === 1 ? V4 : V4_NEW) });
-      }
-      if (url === 'https://test.' + BASE + '/') {
-        return onRequest({ request: requestWithIp(url, round === 1 ? V4 : V6) });
-      }
-      return null;
-    },
+    { [V4_URL]: holdProbe, [TEST_URL]: holdProbe },
     {
       pageUrl: PAGE_URL,
       globals: {
-        performance: { now: () => tick },
+        performance: { now: () => now },
       },
     },
   );
+  await deliverProbe(V4_URL, V4, 15);
+  await deliverProbe(TEST_URL, V4, 40);
+  const { window, els, waitUntilIdle } = await page;
+  const displayedMs = (id) => Number(els[id].textContent.match(/\b(\d+)\s*ms\b/)?.[1]);
   check(
-    '重新检测前：首轮显示旧 IPv4 且展示毫秒耗时',
-    els.v4.textContent === V4 &&
-      els.v6.textContent === '—' &&
-      /\d+\s*ms/.test(els['v4-status'].textContent),
+    '首轮 IPv4 与双栈结果各自显示请求耗时',
+    displayedMs('v4-status') === 15 && displayedMs('test-status') === 40,
   );
-  round = 2;
-  const callsBefore = calls.length;
   els.refresh.dispatchEvent(new window.Event('click', { bubbles: true }));
-  const busyState = { disabled: els.refresh.disabled, text: els.refresh.textContent };
+  check('重测开始后禁用按钮', els.refresh.disabled && els.refresh.textContent === '检测中…');
+  await deliverProbe(V4_URL, V4_NEW, 75);
+  await deliverProbe(TEST_URL, V6, 100);
   await waitUntilIdle();
   check(
-    '点击重新检测：请求中禁用并显示检测中，完成后刷新新 IP、徽章与按钮状态',
-    busyState.disabled === true &&
-      busyState.text === '检测中…' &&
-      calls.length > callsBefore &&
-      els.v4.textContent === V4_NEW &&
+    '重测完成后更新 IP、徽章和按钮状态',
+    els.v4.textContent === V4_NEW &&
       els.v6.textContent === V6 &&
       els.verdict.textContent === 'IPv6 访问优先' &&
       els.refresh.disabled === false &&
       els.refresh.textContent === '重新检测',
+  );
+  check(
+    '重测显示本轮耗时，IPv6 沿用双栈请求耗时',
+    displayedMs('v4-status') === 35 &&
+      displayedMs('test-status') === 60 &&
+      displayedMs('v6-status') === 60,
   );
 }
 

@@ -6,8 +6,8 @@ import vm from 'node:vm';
 import { parseHTML } from 'linkedom';
 
 /** 构造携带 EdgeOne request.eo 的 Request；ip 为空时模拟生产缺失 clientIp。 */
-export function requestWithIp(url, ip) {
-  const req = new Request(url);
+export function requestWithIp(input, ip) {
+  const req = new Request(input);
   const eo = typeof ip === 'string' && ip ? { clientIp: ip, geo: {} } : { geo: {} };
   Object.defineProperty(req, 'eo', { value: eo, enumerable: true });
   return req;
@@ -25,31 +25,11 @@ export function makeDom(html) {
   return { window, document, els, scripts };
 }
 
-/** 提取页面可见文本：排除 <script> 与 <style>，避免脚本源码被误计为可见内容。 */
-export function visibleBodyText(document) {
+/** 正文内容断言只读 HTML 文本，排除脚本、样式和显式隐藏的元素。 */
+export function bodyText(document) {
   const clone = document.body.cloneNode(true);
   for (const node of clone.querySelectorAll('script, style, [hidden]')) node.remove();
   return clone.textContent;
-}
-
-/** 结合 hidden 属性、内联 style 与页面 <style> 中的 display:none 规则判断元素是否可见。 */
-export function isElementVisible(document, el) {
-  if (!el || el.hasAttribute('hidden')) return false;
-  const inlineDisplay = (el.style && el.style.display ? el.style.display : '').trim().toLowerCase();
-  if (inlineDisplay === 'none') return false;
-  if (inlineDisplay) return true;
-  const css = Array.from(document.querySelectorAll('style'))
-    .map((s) => s.textContent)
-    .join('\n');
-  const selectors = [];
-  if (el.id) selectors.push('#' + el.id);
-  for (const cls of el.classList || []) selectors.push('.' + cls);
-  for (const sel of selectors) {
-    const escaped = sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    const re = new RegExp(escaped + '\\s*\\{[^}]*display\\s*:\\s*none\\b', 'i');
-    if (re.test(css)) return false;
-  }
-  return true;
 }
 
 /** 浏览器风格的数字 ID 定时器包装（仅在调用方未注入自定义时钟时使用）。 */
@@ -90,6 +70,7 @@ export function runScript(scriptOrScripts, globals = {}) {
   const timers = makeBrowserTimers();
   const sandbox = {
     console,
+    URL,
     setTimeout: timers.setTimeout,
     clearTimeout: timers.clearTimeout,
     ...globals,
@@ -118,61 +99,79 @@ export function createPendingTracker() {
       return promise;
     },
     async waitUntilIdle(isIdle = () => true, timeoutMs = 3000, label = 'Page did not settle') {
-      const deadline = Date.now() + timeoutMs;
-      for (;;) {
-        if (pending.size > 0) await Promise.allSettled([...pending]);
-        await new Promise((r) => globalThis.setTimeout(r, 0));
-        if (pending.size === 0 && isIdle()) break;
-        if (Date.now() > deadline) throw new Error(label);
+      let timeoutId;
+      const deadline = new Promise((_, reject) => {
+        timeoutId = globalThis.setTimeout(() => reject(new Error(label)), timeoutMs);
+      });
+      try {
+        for (;;) {
+          if (pending.size > 0) await Promise.race([Promise.allSettled(pending), deadline]);
+          const nextTurn = new Promise((resolve) => globalThis.setTimeout(resolve, 0));
+          await Promise.race([nextTurn, deadline]);
+          if (pending.size === 0 && isIdle()) return;
+        }
+      } finally {
+        globalThis.clearTimeout(timeoutId);
       }
     },
   };
 }
 
-/**
- * 执行真实页面内嵌脚本：
- * - 不依赖脚本完成值（await 挂起中的 fetch 与事件循环，而非最后一条表达式）；
- * - 保留真实 Response 状态与响应头，并对跨源请求执行浏览器 CORS 校验；
- * - 未登记 URL 视为网络失败（TypeError）。
- */
-export async function runUiPage(html, routes, options = {}) {
-  const pageUrl = options.pageUrl || 'https://ip.example.com/';
+function requestTarget(url, base) {
+  const target = new URL(url, base);
+  target.hash = '';
+  return target;
+}
+
+/** 以 HTTP 目标 URL 匹配测试路由，并把实际 Request 交给端点。 */
+export function createFetchMock(pageUrl, routes) {
   const pageOrigin = new URL(pageUrl).origin;
-  const calls = [];
+  const handlers = new Map(
+    Object.entries(routes).map(([url, handler]) => [requestTarget(url, pageUrl).href, handler]),
+  );
   const requests = [];
   const tracker = createPendingTracker();
-  const { window, document, els, scripts } = makeDom(html);
 
-  const fetch = (url, init) => {
-    const u = String(url);
-    calls.push(u);
-    requests.push({ url: u, init });
-    return tracker.track(
+  const fetch = (input, init) =>
+    tracker.track(
       (async () => {
-        const route = typeof routes === 'function' ? await routes(u, calls.length) : routes[u];
-        if (!route) throw new TypeError('Failed to fetch: ' + u);
-        const res =
-          route instanceof Response
-            ? route.clone()
-            : new Response(route.body, { status: route.status ?? 200, headers: route.headers });
-        const targetOrigin = new URL(u, pageUrl).origin;
-        if (targetOrigin !== pageOrigin) {
-          const allowOrigin = res.headers.get('access-control-allow-origin');
-          if (allowOrigin !== '*' && allowOrigin !== pageOrigin) {
-            throw new TypeError('CORS blocked: ' + u);
-          }
+        const target = input instanceof Request ? input : requestTarget(input, pageUrl);
+        const request = new Request(target, init);
+        requests.push(request);
+        const targetUrl = requestTarget(request.url);
+        const isCrossOrigin = targetUrl.origin !== pageOrigin;
+        if (isCrossOrigin && request.mode !== 'cors') {
+          throw new TypeError('Unsupported cross-origin mode: ' + request.mode);
         }
-        return res;
+        const handler = handlers.get(targetUrl.href);
+        if (!handler) throw new TypeError('Failed to fetch: ' + request.url);
+        const response = await handler(request);
+        if (!isCrossOrigin) return response;
+
+        const origin = response.headers.get('access-control-allow-origin');
+        const withCredentials = request.credentials === 'include';
+        const originAllowed = origin === pageOrigin || (origin === '*' && !withCredentials);
+        const credentialsAllowed =
+          !withCredentials || response.headers.get('access-control-allow-credentials') === 'true';
+        if (!originAllowed || !credentialsAllowed) {
+          throw new TypeError('CORS blocked: ' + request.url);
+        }
+        return response;
       })(),
     );
-  };
 
+  return { fetch, requests, waitUntilIdle: tracker.waitUntilIdle };
+}
+
+/** 执行真实页面内嵌脚本，等待请求和本轮页面更新完成。 */
+export async function runUiPage(html, routes, options = {}) {
+  const pageUrl = options.pageUrl || 'https://ip.example.com/';
+  const { fetch, requests, waitUntilIdle } = createFetchMock(pageUrl, routes);
+  const { window, document, els, scripts } = makeDom(html);
   runScript(scripts, { document, fetch, ...(options.globals || {}) });
-  const waitUntilIdle = () =>
-    tracker.waitUntilIdle(() => true, 3000, 'UI page did not settle within 3000ms');
   await waitUntilIdle();
 
-  return { window, document, els, calls, requests, waitUntilIdle };
+  return { window, document, els, requests, waitUntilIdle };
 }
 
 /** check/report 计数器（输出格式与各测试文件一致） */

@@ -2,7 +2,7 @@
  * 通过公开 HTML 驱动 /webrtc 页：真实 DOM 点击、确定性时钟与贴近 W3C 规范的
  * RTCPeerConnection mock。不劫持 addEventListener，也不依赖事件处理器返回 Promise。
  */
-import { makeDom, runScript, createPendingTracker } from './dom-sandbox.mjs';
+import { createFetchMock, makeDom, runScript } from './dom-sandbox.mjs';
 
 async function flushMicrotasks() {
   for (let i = 0; i < 8; i++) await Promise.resolve();
@@ -54,29 +54,31 @@ class FakeClock {
 /**
  * options:
  * - webrtcSupported: false 时模拟浏览器缺少 RTCPeerConnection。
- * - candidates: 按序发送的 RTCIceCandidateEvent 形状对象；默认随后异步发送 null candidate。
+ * - candidates: 按序交付的候选。srflx 附带产生它的 stunUrl；默认末尾交付 null candidate。
+ * - unreachableStunUrls: 本轮模拟不可达的 STUN 节点。
  * - endOfCandidates: false 时不发结束候选，仅由 watchdogMs 完成。
  * - watchdogMs: 预期 watchdog 超时毫秒数（默认 4000，仅 endOfCandidates: false 时使用）。
- * - fetchResponse: 真实 Response 实例（如来自 [[default]].js onRequest），优先于 fetchStatus/fetchBody。
- * - fetchStatus/fetchBody: 字面 /test 路由的 Response 状态与正文。
+ * - respondToTest: 接收实际 Request 的同源 /test 处理器。
  */
 export async function runWebrtc(html, options = {}) {
   const {
     webrtcSupported = true,
     candidates = [],
+    unreachableStunUrls = [],
     endOfCandidates = true,
     watchdogMs = 4000,
-    fetchResponse = null,
-    fetchStatus = 200,
-    fetchBody = '',
+    respondToTest,
   } = options;
   const { window, document, els, scripts } = makeDom(html);
   const clock = new FakeClock();
   const btn = document.querySelector('button');
   if (!btn) throw new Error('WebRTC page has no trigger button');
   const pcs = [];
-  const fetchRequests = [];
-  const tracker = createPendingTracker();
+  const {
+    fetch,
+    requests: fetchRequests,
+    waitUntilIdle,
+  } = createFetchMock('https://ip.example.com/webrtc', { '/test': respondToTest });
 
   class MockPC {
     constructor(config) {
@@ -145,21 +147,27 @@ export async function runWebrtc(html, options = {}) {
       }
       this.localDescription = { type: desc.type, sdp: desc.sdp };
       const hasMedia = /\bm=/.test(desc.sdp) && this._hasMediaOrData();
-      const urls = (
-        this.config && Array.isArray(this.config.iceServers) ? this.config.iceServers : []
-      )
-        .flatMap((server) => (Array.isArray(server.urls) ? server.urls : [server.urls]))
-        .filter((url) => typeof url === 'string');
-      const canEmitSrflx = urls.some((url) => /^(?:stun|stuns|turn|turns):/i.test(url));
+      const iceServers = this.config?.iceServers || [];
+      const reachableStunUrls = new Set(
+        iceServers
+          .flatMap((server) => server.urls)
+          .filter((url) => {
+            const hasIceScheme = typeof url === 'string' && /^(?:stuns?|turns?):\S+$/i.test(url);
+            return hasIceScheme && !unreachableStunUrls.includes(url);
+          }),
+      );
+      const relayOnly = this.config?.iceTransportPolicy === 'relay';
 
-      // setLocalDescription 先落定，再经假时钟异步分批交付候选（host 早于 srflx，最后结束候选）。
+      // 本地描述设定之后，候选与结束事件才随时钟推进到达。
       let offset = 5;
       if (hasMedia) {
-        for (const event of candidates) {
-          if (event.candidate && event.candidate.type === 'srflx' && !canEmitSrflx) continue;
-          const delay = event.candidate && event.candidate.type === 'srflx' ? offset + 15 : offset;
+        for (const { candidate, stunUrl } of candidates) {
+          const kind = candidate?.type;
+          if (relayOnly && kind && kind !== 'relay') continue;
+          if (kind === 'srflx' && !reachableStunUrls.has(stunUrl)) continue;
+          const delay = kind === 'srflx' ? offset + 15 : offset;
           offset = delay + 5;
-          clock.setTimeout(() => this._emitIce(event), delay);
+          clock.setTimeout(() => this._emitIce({ candidate }), delay);
         }
       }
       if (endOfCandidates) {
@@ -171,18 +179,6 @@ export async function runWebrtc(html, options = {}) {
       this.closed = true;
     }
   }
-
-  const fetch = (url, init) => {
-    const u = String(url);
-    fetchRequests.push({ url: u, init });
-    return tracker.track(
-      (async () => {
-        if (u !== '/test') throw new TypeError('Failed to fetch: ' + u);
-        if (fetchResponse) return fetchResponse.clone();
-        return new Response(fetchBody, { status: fetchStatus });
-      })(),
-    );
-  };
 
   runScript(scripts, {
     document,
@@ -207,7 +203,7 @@ export async function runWebrtc(html, options = {}) {
     beforeTimeout = { disabled: btn.disabled, closed: pcs[0] ? pcs[0].closed : false };
     await clock.advance(1);
   }
-  await tracker.waitUntilIdle(() => btn.disabled === false, 2000, 'WebRTC page did not complete');
+  await waitUntilIdle(() => btn.disabled === false, 2000, 'WebRTC page did not complete');
 
   return { document, els, btn, pcs, busy, beforeTimeout, fetchRequests, clock };
 }

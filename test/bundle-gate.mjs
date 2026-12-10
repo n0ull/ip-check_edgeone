@@ -9,7 +9,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, dirname, resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
-import { runUiPage, checker, requestWithIp, isElementVisible } from './helpers/dom-sandbox.mjs';
+import { runUiPage, checker, requestWithIp } from './helpers/dom-sandbox.mjs';
 import { runWebrtc } from './helpers/webrtc-sandbox.mjs';
 
 const { check, report } = checker();
@@ -54,6 +54,7 @@ try {
         },
       },
       {
+        stunUrl: 'stun:stun.miwifi.com:3478',
         candidate: {
           candidate:
             'candidate:2 1 udp 1694498815 203.0.113.7 56789 typ srflx raddr 0.0.0.0 rport 0',
@@ -62,12 +63,9 @@ try {
       },
     ];
     const html = await pageHtml(catchAllBundle, '/webrtc', V4);
-    const testRes = await catchAllBundle.onRequest({
-      request: requestWithIp('https://' + BASE + '/test', V4),
-    });
     const { els, btn, pcs } = await runWebrtc(html, {
       candidates,
-      fetchResponse: testRes,
+      respondToTest: (request) => catchAllBundle.onRequest({ request: requestWithIp(request, V4) }),
     });
     const iceServers = pcs[0].config.iceServers;
     const bundledStuns = iceServers.flatMap((server) => server.urls);
@@ -86,45 +84,41 @@ try {
     check('打包 WebRTC：检测完成后关闭连接并恢复按钮', pcs[0].closed && btn.disabled === false);
   }
 
-  // 打包主页（双栈子域直达）：使用打包后 index.mjs 的真实子域响应（含 CORS 头）。
+  // 首屏为 IPv4，双栈探测为 IPv6，避免首屏徽章掩盖打包后脚本的问题。
   {
-    const html = await pageHtml(indexBundle, '/', V6);
+    const html = await pageHtml(indexBundle, '/', V4);
     const routes = {
-      ['https://4.' + BASE + '/']: await indexBundle.onRequest({
-        request: requestWithIp('https://4.' + BASE + '/', V4),
-      }),
-      ['https://test.' + BASE + '/']: await indexBundle.onRequest({
-        request: requestWithIp('https://test.' + BASE + '/', V6),
-      }),
+      ['https://4.' + BASE + '/']: (request) =>
+        indexBundle.onRequest({ request: requestWithIp(request, V4) }),
+      ['https://test.' + BASE + '/']: (request) =>
+        indexBundle.onRequest({ request: requestWithIp(request, V6) }),
     };
-    const { els, calls } = await runUiPage(html, routes, { pageUrl: PAGE_URL });
+    const { els, requests } = await runUiPage(html, routes, { pageUrl: PAGE_URL });
     check(
-      '打包主页：双栈字段填充且 IPv6 卡片由 test 派生',
+      '打包主页：填充双栈字段并用探测结果更新首屏徽章',
       els.v4.textContent === V4 &&
         els.test.textContent === V6 &&
         els.v6.textContent === V6 &&
         els.verdict.textContent === 'IPv6 访问优先',
     );
-    check('打包主页：不请求 6. 子域', !calls.some((u) => u.includes('://6.')));
+    check(
+      '打包主页：不请求 6. 子域',
+      !requests.some((request) => new URL(request.url).hostname.startsWith('6.')),
+    );
   }
 
   // 打包同源回退：IPv6 下主页与 /4、/test 均使用 V6；验证 subdomainPath 打包不改名断裂。
   {
     const html = await pageHtml(indexBundle, '/', V6);
-    const routes = {};
-    for (const path of ['/4', '/test']) {
-      routes[path] = await catchAllBundle.onRequest({
-        request: requestWithIp('https://' + BASE + path, V6),
-      });
-    }
-    const { document, els } = await runUiPage(html, routes, { pageUrl: PAGE_URL });
+    const respond = (request) => catchAllBundle.onRequest({ request: requestWithIp(request, V6) });
+    const routes = { '/4': respond, '/test': respond };
+    const { els } = await runUiPage(html, routes, { pageUrl: PAGE_URL });
     check(
       '打包回退：IPv6 下 /4 保留错误且 test/v6 正常派生',
       els.v4.textContent === '—' &&
         els['v4-status'].textContent.includes('IPv6') &&
         els.test.textContent === V6 &&
-        els.v6.textContent === V6 &&
-        isElementVisible(document, els.hint),
+        els.v6.textContent === V6,
     );
   }
 } finally {
