@@ -98,8 +98,10 @@ function fallbackRoutes(clientIp) {
       els['test-status'].textContent.includes('无法判定'),
   );
   check(
-    'IPv4：v6 卡片保留占位符并说明未获取到 IPv6',
-    els.v6.textContent === '—' && els['v6-status'].textContent.includes('未获取到 IPv6'),
+    'IPv4：v6 卡片说明未获取到 IPv6，且占位符不可复制',
+    els.v6.textContent === '—' &&
+      els.v6.disabled &&
+      els['v6-status'].textContent.includes('未获取到 IPv6'),
   );
 }
 
@@ -114,12 +116,11 @@ function fallbackRoutes(clientIp) {
   check('IPv6 回退：test 与 v6 字段填充', els.test.textContent === V6 && els.v6.textContent === V6);
 }
 
-// —— 一键复制（IP 字段 + curl 命令）与未获取到 IP 时禁用复制 ——
+// —— 点击 IP 地址和 curl 命令原文即可复制 ——
 {
   const copied = [];
-  const testIp = '198.51.100.23';
   const html = await pageHtml(null);
-  const { window, document } = await runUiPage(html, subdomainRoutes(V4, testIp), {
+  const { window, document, els } = await runUiPage(html, subdomainRoutes(V4, V6), {
     pageUrl: PAGE_URL,
     globals: {
       navigator: {
@@ -131,45 +132,35 @@ function fallbackRoutes(clientIp) {
       },
     },
   });
-  const buttons = Array.from(document.querySelectorAll('button'));
-  const labelText = (el) => el.getAttribute('aria-label')?.trim() || el.innerText;
-  function findCopyButton(name) {
-    return buttons.find((button) => {
-      const labelIds = (button.getAttribute('aria-labelledby') || '').match(/\S+/g) || [];
-      const labels = labelIds.map((id) => document.getElementById(id)).filter(Boolean);
-      const referencedName = labels.map(labelText).join(' ').trim();
-      const buttonName = referencedName || labelText(button);
-      return buttonName.trim().replace(/\s+/g, ' ') === name;
-    });
-  }
-
-  const v6Copy = findCopyButton('复制 IPv6 地址');
-  check('未获取到 IPv6 时禁用复制按钮', v6Copy?.disabled === true);
+  const [v4Command, testCommand] = document.querySelectorAll('.curl code');
   const expectedCopies = [
-    ['复制 IPv4 地址', V4],
-    ['复制双栈测试地址', testIp],
-    ['复制 IPv4 curl 命令', 'curl ' + V4_URL],
-    ['复制双栈 curl 命令', 'curl ' + TEST_URL],
+    [els.v4, V4],
+    [els.v6, V6],
+    [els.test, V6],
+    [v4Command, 'curl ' + V4_URL],
+    [testCommand, 'curl ' + TEST_URL],
   ];
-  for (const [label, expected] of expectedCopies) {
-    const button = findCopyButton(label);
-    if (!button || button.disabled) {
-      check(label + '写入对应内容', false, '按钮不可用');
-      continue;
-    }
+  for (const [source, expected] of expectedCopies) {
     const previousWrites = copied.length;
-    button.dispatchEvent(new window.Event('click', { bubbles: true }));
+    source?.dispatchEvent(new window.Event('click', { bubbles: true }));
     await new Promise((resolve) => setImmediate(resolve));
     const writes = copied.slice(previousWrites);
     check(
-      label + '写入对应内容',
-      writes.length === 1 && writes[0] === expected && button.textContent === '已复制',
+      '点击 ' + expected + ' 复制原文',
+      source?.textContent === expected && writes.length === 1 && writes[0] === expected,
       'got: ' + JSON.stringify(writes),
     );
   }
   check(
-    '复制成功后播报反馈',
-    document.querySelector('[role="status"]')?.textContent.includes('已复制'),
+    '页面没有单独的复制按钮',
+    !Array.from(document.querySelectorAll('button')).some(
+      (button) => button.textContent === '复制',
+    ),
+  );
+  const feedback = els['copy-feedback'];
+  check(
+    '复制成功后显示并播报反馈',
+    feedback?.getAttribute('role') === 'status' && feedback.textContent === '已复制',
   );
 }
 
@@ -216,6 +207,10 @@ function fallbackRoutes(clientIp) {
   );
   els.refresh.dispatchEvent(new window.Event('click', { bubbles: true }));
   check('重测开始后禁用按钮', els.refresh.disabled && els.refresh.textContent === '检测中…');
+  check(
+    '重测期间三项 IP 占位符均不可复制',
+    [els.v4, els.v6, els.test].every((el) => el.disabled),
+  );
   await deliverProbe(V4_URL, V4_NEW, 75);
   await deliverProbe(TEST_URL, V6, 100);
   await waitUntilIdle();
@@ -223,6 +218,7 @@ function fallbackRoutes(clientIp) {
     '重测完成后更新 IP、徽章和按钮状态',
     els.v4.textContent === V4_NEW &&
       els.v6.textContent === V6 &&
+      [els.v4, els.v6, els.test].every((el) => !el.disabled) &&
       els.verdict.textContent === 'IPv6 访问优先' &&
       els.refresh.disabled === false &&
       els.refresh.textContent === '重新检测',

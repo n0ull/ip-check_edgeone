@@ -103,16 +103,12 @@ function uiScriptScope() {
     }
   }
 
-  function syncCopyButtons(values) {
-    var buttons = document.querySelectorAll('button[data-copy]');
-    for (var i = 0; i < buttons.length; i++) {
-      var btn = buttons[i];
-      var key = btn.getAttribute('data-copy');
-      btn.disabled = !values[key];
-    }
+  function setIp(id, ip) {
+    var target = document.getElementById(id);
+    target.textContent = ip || '—';
+    target.disabled = !ip;
   }
 
-  /** 集中视图渲染：由状态一次派生全部卡片、耗时、复制按钮、徽章、提示条与屏幕阅读器播报。 */
   function render(state) {
     var refreshBtn = document.getElementById('refresh');
     if (refreshBtn) {
@@ -120,13 +116,12 @@ function uiScriptScope() {
       refreshBtn.textContent = state.busy ? '检测中…' : '重新检测';
     }
     if (state.busy) {
-      document.getElementById('v4').textContent = '—';
-      document.getElementById('v6').textContent = '—';
-      document.getElementById('test').textContent = '—';
+      setIp('v4', null);
+      setIp('v6', null);
+      setIp('test', null);
       setStatus('v4-status', '加载中…', '');
       setStatus('v6-status', '加载中…', '');
       setStatus('test-status', '加载中…', '');
-      syncCopyButtons({});
       return;
     }
 
@@ -136,10 +131,10 @@ function uiScriptScope() {
     var v = f ? verdictFor(f) : null;
     var v6Ip = f === 'IPv6' ? test.ip : null;
 
-    document.getElementById('v4').textContent = v4.ip || '—';
+    setIp('v4', v4.ip);
     setProbeStatus('v4-status', v4);
 
-    document.getElementById('test').textContent = test.ip || '—';
+    setIp('test', test.ip);
     if (f === 'IPv4') {
       setStatus('test-status', withMs('本次连接为 IPv4，无法判定 IPv6 是否存在', test.ms), 'warn');
     } else {
@@ -147,7 +142,7 @@ function uiScriptScope() {
     }
 
     // IPv6 卡片：由双栈测试结果派生（IPv6 连接时 test 返回的地址即你的 IPv6）
-    document.getElementById('v6').textContent = v6Ip || '—';
+    setIp('v6', v6Ip);
     if (v6Ip) {
       setStatus('v6-status', withMs('OK', test.ms), 'ok');
     } else if (f) {
@@ -155,8 +150,6 @@ function uiScriptScope() {
     } else {
       setStatus('v6-status', '不可用', 'err');
     }
-
-    syncCopyButtons({ v4: v4.ip, v6: v6Ip, test: test.ip });
 
     var verdict = document.getElementById('verdict');
     if (v) {
@@ -181,13 +174,7 @@ function uiScriptScope() {
       '。';
   }
 
-  function announce(msg) {
-    var el = document.getElementById('announcer');
-    if (el) el.textContent = msg;
-  }
-
-  async function copyText(text, onResult) {
-    if (!text) return;
+  async function copyText(text) {
     try {
       if (
         typeof navigator !== 'undefined' &&
@@ -195,8 +182,7 @@ function uiScriptScope() {
         typeof navigator.clipboard.writeText === 'function'
       ) {
         await navigator.clipboard.writeText(text);
-        onResult(true);
-        return;
+        return true;
       }
     } catch (_) {
       /* fall through to legacy fallback */
@@ -210,40 +196,28 @@ function uiScriptScope() {
       ta.style.opacity = '0';
       document.body.appendChild(ta);
       ta.select();
-      var ok = typeof document.execCommand === 'function' && document.execCommand('copy');
-      onResult(!!ok);
+      return typeof document.execCommand === 'function' && document.execCommand('copy');
     } catch (_) {
-      onResult(false);
+      return false;
     } finally {
       if (ta && ta.parentNode) ta.parentNode.removeChild(ta);
     }
   }
 
-  function bindCopyButtons() {
-    var buttons = document.querySelectorAll('button[data-copy], button[data-copy-text]');
-    for (var i = 0; i < buttons.length; i++) {
-      (function (btn) {
-        var origLabel = btn.textContent;
-        var timer = null;
-        function flash(ok) {
-          if (timer) clearTimeout(timer);
-          var label = ok ? '已复制' : '复制失败';
-          btn.textContent = label;
-          announce(label + '。');
-          timer = setTimeout(function () {
-            timer = null;
-            btn.textContent = origLabel;
-          }, 1500);
-        }
-        btn.addEventListener('click', function () {
-          var targetId = btn.getAttribute('data-copy');
-          var text = targetId
-            ? document.getElementById(targetId).textContent.trim()
-            : btn.getAttribute('data-copy-text');
-          if (!text || text === '—') return;
-          copyText(text, flash);
-        });
-      })(buttons[i]);
+  function bindCopyTargets() {
+    var feedback = document.getElementById('copy-feedback');
+    var timer = null;
+    for (var target of document.querySelectorAll('.copy-target')) {
+      target.addEventListener('click', async function (event) {
+        var source = event.currentTarget;
+        if (source.disabled) return;
+        var copied = await copyText(source.textContent.trim());
+        clearTimeout(timer);
+        feedback.textContent = copied ? '已复制' : '复制失败';
+        timer = setTimeout(function () {
+          feedback.textContent = '';
+        }, 1500);
+      });
     }
   }
 
@@ -260,7 +234,7 @@ function uiScriptScope() {
   }
 
   var base = '__BASE__';
-  bindCopyButtons();
+  bindCopyTargets();
   var refreshBtn = document.getElementById('refresh');
   if (refreshBtn) {
     refreshBtn.addEventListener('click', function () {
@@ -297,8 +271,7 @@ const UI_TEMPLATE = renderHtmlPage({
     '.sub{color:#8fa0bd;font-size:.8125rem;margin-bottom:26px}',
     '.field{margin-bottom:22px}',
     '.field:last-of-type{margin-bottom:30px}',
-    '.ip-row{display:flex;align-items:center;justify-content:space-between;gap:12px}',
-    '.ip{font-size:1.375rem;word-break:break-all;line-height:1.45}',
+    '.ip{font-size:1.375rem;line-height:1.45}',
     '.status{font-size:.75rem;color:#8fa0bd}',
     '.ok{color:#4ade80}.err{color:#f87171}.warn{color:#fbbf24}',
     '.badge{display:inline-block;padding:2px 10px;border-radius:999px;font-size:.78125rem;font-weight:600}',
@@ -308,33 +281,39 @@ const UI_TEMPLATE = renderHtmlPage({
     '.btn{display:inline-flex;align-items:center;justify-content:center;min-block-size:24px;min-inline-size:24px;background:#1a2438;color:#e8edf7;border:1px solid #6b88bd;border-radius:6px;padding:2px 10px;font-size:.75rem;cursor:pointer;flex-shrink:0}',
     '.btn:hover:not(:disabled){border-color:#7aa5ff;background:#243352}',
     '.btn:disabled{opacity:.45;cursor:default}',
+    '.copy-target{max-inline-size:100%;min-block-size:24px;border:0;border-radius:4px;background:none;color:inherit;font:inherit;text-align:start;overflow-wrap:anywhere;cursor:pointer}',
+    '.copy-target:hover:not(:disabled){color:#a9c7ff;text-decoration:underline}',
+    '.copy-target:focus-visible{outline:2px solid #7aa5ff;outline-offset:3px}',
+    '.copy-target:disabled{cursor:default}',
     '.curl{background:#0d1220;border:1px solid #26324a;border-radius:8px;padding:12px 14px;font-family:Consolas,Menlo,monospace;font-size:.78125rem;line-height:1.9;color:#9fb2d1;overflow-x:auto}',
-    '.curl-row{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:4px}',
-    '.curl-row code{font-family:inherit;white-space:nowrap}',
+    '.curl-row{display:flex;flex-wrap:wrap;align-items:baseline;gap:0 8px;margin-top:4px}',
+    '.curl-row code{font:inherit}',
     '.curl b{color:#c9d6f0;font-weight:600}',
     '.hint{display:none;margin-top:14px;padding:10px 12px;border-radius:8px;background:rgba(251,191,36,.08);border:1px solid rgba(251,191,36,.25);color:#fbbf24;font-size:.78125rem;line-height:1.7}',
-    '.visually-hidden{position:absolute;clip-path:inset(50%);overflow:hidden;width:1px;height:1px;margin:-1px;padding:0;border:0;white-space:nowrap}',
+    '.visually-hidden,.copy-feedback:empty{position:absolute;clip-path:inset(50%);overflow:hidden;width:1px;height:1px;margin:-1px;padding:0;border:0;white-space:nowrap}',
+    '.copy-feedback:not(:empty){position:fixed;inset-inline-start:50%;inset-block-end:24px;transform:translateX(-50%);background:#1a2438;color:#e8edf7;border:1px solid #6b88bd;border-radius:8px;padding:6px 12px;font-size:.8125rem;pointer-events:none}',
     '.foot{margin-top:18px;font-size:.75rem;color:#8fa0bd;text-align:center}',
     '.foot a{display:inline-flex;align-items:center;min-block-size:24px;min-inline-size:24px;color:#7aa5ff;text-decoration:none}',
-    '@media (pointer:coarse){.foot a,.btn{min-block-size:44px;min-inline-size:44px}}',
+    '@media (pointer:coarse){.foot a,.btn,.copy-target{min-block-size:44px;min-inline-size:44px}}',
     '@media (max-width:32.5em){.ip{font-size:1.0625rem}}',
   ],
   body: [
     '<header><h1>IP 查询</h1><div class="head-act"><span id="verdict" class="__VERDICT_CLS__">__VERDICT__</span><button type="button" id="refresh" class="btn">重新检测</button></div></header>',
     '<main>',
-    '<p class="sub">返回你的公网 IP 地址，不含属地、ASN 信息</p>',
+    '<p class="sub">返回你的公网 IP 地址，不含属地、ASN 信息。<span id="copy-help">点击地址或命令即可复制。</span></p>',
     '<dl>',
-    '<div class="field"><dt class="lbl"><span>IPv4 地址</span><span class="status" id="v4-status">加载中…</span></dt><dd class="ip-row"><span class="ip" id="v4">—</span><button type="button" class="btn" data-copy="v4" aria-label="复制 IPv4 地址" disabled>复制</button></dd></div>',
-    '<div class="field"><dt class="lbl"><span>IPv6 地址</span><span class="status" id="v6-status">加载中…</span></dt><dd class="ip-row"><span class="ip" id="v6">—</span><button type="button" class="btn" data-copy="v6" aria-label="复制 IPv6 地址" disabled>复制</button></dd></div>',
-    '<div class="field"><dt class="lbl"><span>双栈测试</span><span class="status" id="test-status">加载中…</span></dt><dd class="ip-row"><span class="ip" id="test">—</span><button type="button" class="btn" data-copy="test" aria-label="复制双栈测试地址" disabled>复制</button></dd></div>',
+    '<div class="field"><dt class="lbl"><span>IPv4 地址</span><span class="status" id="v4-status">加载中…</span></dt><dd class="ip"><button type="button" class="copy-target" id="v4" aria-describedby="copy-help" disabled>—</button></dd></div>',
+    '<div class="field"><dt class="lbl"><span>IPv6 地址</span><span class="status" id="v6-status">加载中…</span></dt><dd class="ip"><button type="button" class="copy-target" id="v6" aria-describedby="copy-help" disabled>—</button></dd></div>',
+    '<div class="field"><dt class="lbl"><span>双栈测试</span><span class="status" id="test-status">加载中…</span></dt><dd class="ip"><button type="button" class="copy-target" id="test" aria-describedby="copy-help" disabled>—</button></dd></div>',
     '</dl>',
     '<div class="curl">',
     '  <div># 命令行用法</div>',
-    '  <div class="curl-row"><code>curl <b>4.__BASE__</b> → 返回你的 IPv4</code><button type="button" class="btn" data-copy-text="curl https://4.__BASE__/" aria-label="复制 IPv4 curl 命令">复制</button></div>',
-    '  <div class="curl-row"><code>curl <b>test.__BASE__</b> → 返回本次连接 IP（IPv6 即 IPv6 访问优先）</code><button type="button" class="btn" data-copy-text="curl https://test.__BASE__/" aria-label="复制双栈 curl 命令">复制</button></div>',
+    '  <div class="curl-row"><button type="button" class="copy-target" aria-describedby="copy-help"><code>curl <b>https://4.__BASE__/</b></code></button><span>→ 返回你的 IPv4</span></div>',
+    '  <div class="curl-row"><button type="button" class="copy-target" aria-describedby="copy-help"><code>curl <b>https://test.__BASE__/</b></code></button><span>→ 返回本次连接 IP（IPv6 即 IPv6 访问优先）</span></div>',
     '</div>',
     '<div class="hint" id="hint">提示：当前为同源回退结果（未绑定自定义域名）。绑定自定义域名（全 CNAME，4. 站点关闭 IPv6 访问）后，4. 必返 IPv4，test. 返回本次连接 IP。</div>',
     '<p class="visually-hidden" id="announcer" role="status" aria-atomic="true"></p>',
+    '<p class="copy-feedback" id="copy-feedback" role="status" aria-atomic="true"></p>',
     '</main>',
     '<footer class="foot"><a href="/webrtc">WebRTC 检查</a> · Powered by EdgeOne</footer>',
   ],
